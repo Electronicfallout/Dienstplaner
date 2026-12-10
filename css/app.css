@@ -297,6 +297,8 @@ table.yearview td { width: 12px; min-width: 12px; border-left: 1px solid var(--s
 .yearview .v2, .legend .v2 { background: color-mix(in srgb, var(--c, #2e9d5b) 62%, var(--surface)); }
 .yearview .v3, .legend .v3 { background: var(--c, #2e9d5b); }
 /* Krankenstand: eigene Farbe (rot gestreift), unabhängig von der Personenfarbe */
+/* beantragt (noch nicht genehmigt): Personenfarbe gestreift */
+.yearview .b, .legend .b { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c, #2e9d5b) 55%, var(--surface)) 0 2px, var(--surface-2) 2px 5px); }
 .yearview .k, .legend .k { background: repeating-linear-gradient(135deg, #c0392b 0 3px, #f2b8b0 3px 6px); }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: .8rem; color: var(--muted); margin-top: 8px; }
 .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -2px; margin-right: 4px; }
@@ -415,3 +417,9 @@ table.yearview tr.me th { font-weight: 700; }
 .rc-day.start { border-radius: 8px 0 0 8px; }
 .rc-day.end { border-radius: 0 8px 8px 0; }
 .rc-day.start.end { border-radius: 8px; }
+
+/* Zeitraum-Kalender: an diesem Tag ist schon jemand weg */
+.rc-day { position: relative; }
+.rc-day.busy::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #c48a10; }
+.overlap { color: var(--warn); margin: 0; }
+.overlap:empty { display: none; }
