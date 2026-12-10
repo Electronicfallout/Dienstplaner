@@ -40,6 +40,68 @@ function statusChip(s) {
   return `<span class="chip" style="--c:${c}">${esc(s)}</span>`;
 }
 
+// ---------- Urlaube im Team (für alle sichtbar) ----------
+// Anträge liegen verschlüsselt im Mitarbeiter-Dokument. Damit Kollegen sehen, wer schon Urlaub beantragt hat,
+// steht zusätzlich eine kurze, öffentliche Kopie im Plan: plan.vacPublic[id] = { emp, from, to, kind, status }.
+// Ohne Notiz und Antwort des Planers.
+const pubKey = (empId, reqId) => `${empId}-${reqId}`;
+function setPublic(p, empId, reqId, r) {
+  p.vacPublic = p.vacPublic || {};
+  p.vacPublic[pubKey(empId, reqId)] = { emp: empId, from: r.from, to: r.to, kind: r.kind === 'ZA' ? 'ZA' : 'Urlaub', status: r.status, updatedAt: now() };
+}
+
+// Offene Anträge (aus der öffentlichen Kopie)
+function openPublic(plan) {
+  return Object.values(plan.vacPublic || {}).filter((r) => alive(r) && r.status === 'offen' && plan.employees[r.emp] && alive(plan.employees[r.emp]));
+}
+
+// Wer ist zwischen from und to weg? Genehmigt = im Plan als Urlaub/ZA eingetragen, beantragt = offener Antrag.
+// Liefert zusammenhängende Zeiträume pro Person (Sonntage/Feiertage dürfen dazwischen liegen).
+export function teamAway(plan, from, to, exceptId) {
+  const out = [];
+  for (const e of employeesSorted(plan)) {
+    if (e.id === exceptId) continue;
+    let cur = null;
+    for (let d = from; d <= to; d = K.addDays(d, 1)) {
+      const pe = planEntry(plan, d, e.id);
+      const st = pe && pe.kind === 'status' && (pe.status === 'Urlaub' || pe.status === 'ZA') ? pe.status : null;
+      if (st && cur && cur.kind === st && K.dayNum(d) - K.dayNum(cur.to) <= 2) { cur.to = d; cur.days.push(d); continue; }
+      if (st) { cur = { e, kind: st, status: 'genehmigt', from: d, to: d, days: [d] }; out.push(cur); }
+    }
+  }
+  for (const r of openPublic(plan)) {
+    if (r.emp === exceptId || r.to < from || r.from > to) continue;
+    const e = { id: r.emp, ...plan.employees[r.emp] };
+    const days = requestDays(plan, r.from, r.to).filter((d) => d >= from && d <= to && employed(e, d) && isWorkDay(e, d));
+    if (days.length) out.push({ e, kind: r.kind, status: 'beantragt', from: r.from, to: r.to, days });
+  }
+  return out.sort((a, b) => a.from.localeCompare(b.from) || a.e.name.localeCompare(b.e.name));
+}
+
+const kindName = (k) => (k === 'ZA' ? 'Zeitausgleich' : 'Urlaub');
+const fmtSpan = (a, b) => (a === b ? `${K.WOCHENTAGE[K.weekday(a)]} ${K.fmtDate(a, true)}` : `${K.fmtDate(a)} – ${K.fmtDate(b, true)}`);
+
+// Kurzer Hinweistext für den Zeitraum-Dialog
+function overlapText(plan, from, to, exceptId) {
+  const list = teamAway(plan, from, to, exceptId);
+  if (!list.length) return '';
+  return 'Gleichzeitig weg: ' + list.map((r) => `${r.e.name} ${fmtSpan(r.days[0], r.days[r.days.length - 1])} (${r.status === 'beantragt' ? 'beantragt' : kindName(r.kind)})`).join(', ');
+}
+
+// Planer: öffentliche Kopie mit den Anträgen abgleichen (auch für Anträge von vor diesem Update)
+function syncPublic(reqs) {
+  const plan = App.plan.obj;
+  const pub = plan.vacPublic || {};
+  const t = K.today();
+  const todo = reqs.filter((r) => {
+    const cur = pub[pubKey(r.emp.id, r.id)];
+    if (!cur) return r.status === 'offen' && r.to >= t;
+    return cur.status !== r.status || cur.from !== r.from || cur.to !== r.to;
+  });
+  if (!todo.length) return;
+  setTimeout(() => App.plan.update((p) => { for (const r of todo) setPublic(p, r.emp.id, r.id, r); }), 0);
+}
+
 function render(main) {
   const plan = App.plan.obj;
   const admin = isAdmin();
@@ -48,6 +110,7 @@ function render(main) {
   const acc = emps.map((e) => ({ e, v: vacationAccount(plan, e) }));
   const reqs = admin ? allRequests() : Object.entries((App.me.doc.obj.requests) || {}).filter(([, r]) => alive(r)).map(([id, r]) => ({ id, emp: emps[0], ...r })).sort((a, b) => (a.from < b.from ? 1 : -1));
   const open = reqs.filter((r) => r.status === 'offen');
+  if (admin) syncPublic(reqs);
 
   const toolbar = `
     <div class="toolbar">
@@ -94,24 +157,32 @@ function render(main) {
   const mon0 = K.mondayOf(`${y}-01-01`);
   const weeks = [];
   for (let w = mon0; w <= `${y}-12-31`; w = K.addDays(w, 7)) weeks.push(w);
+  const pend = new Map(); // empId -> Set der beantragten Tage
+  for (const r of openPublic(plan)) {
+    if (r.to < `${y}-01-01` || r.from > `${y}-12-31`) continue;
+    const s = pend.get(r.emp) || new Set();
+    for (const d of requestDays(plan, r.from, r.to)) s.add(d);
+    pend.set(r.emp, s);
+  }
   const overview = `
     <h3>Wer ist wann weg?</h3>
     <div class="table-scroll"><table class="yearview">
       <thead><tr><th class="sticky"></th>${weeks.map((w) => { const p = K.parseIso(K.addDays(w, 3)); const first = p.d <= 7; return `<th title="KW ${K.isoWeek(w)}" class="${w === K.mondayOf(K.today()) ? 'today' : ''}">${first && p.y === y ? K.MONATE[p.m - 1].slice(0, 3) : ''}</th>`; }).join('')}</tr></thead>
       <tbody>${employeesSorted(plan).map((e) => `<tr class="${e.id === App.cfg.empId ? 'me' : ''}" style="--c:${safeColor(e.color, '#2e9d5b')}"><th class="sticky"><span class="dot" style="background:${safeColor(e.color)}"></span>${esc(e.name)}</th>${weeks.map((w) => {
-        let u = 0, k = 0;
-        const list = [];
+        let u = 0, k = 0, b = 0;
+        const ps = pend.get(e.id);
         for (let i = 0; i < 6; i++) {
           const d = K.addDays(w, i);
           const pe = planEntry(plan, d, e.id);
-          if (pe && pe.kind === 'status' && (pe.status === 'Urlaub' || pe.status === 'ZA')) { u++; list.push(d); }
-          if (pe && pe.kind === 'status' && pe.status === 'Krankenstand') k++;
+          if (pe && pe.kind === 'status' && (pe.status === 'Urlaub' || pe.status === 'ZA')) u++;
+          else if (ps && ps.has(d)) b++;
+          if (admin && pe && pe.kind === 'status' && pe.status === 'Krankenstand') k++;
         }
-        const cls = u >= 4 ? 'v3' : u >= 2 ? 'v2' : u ? 'v1' : k ? 'k' : '';
-        return `<td class="${cls}" title="KW ${K.isoWeek(w)}: ${u ? u + ' Tage Urlaub/ZA' : ''}${k ? ' ' + k + ' Tage krank' : ''}"></td>`;
+        const cls = u >= 4 ? 'v3' : u >= 2 ? 'v2' : u ? 'v1' : b ? 'b' : k ? 'k' : '';
+        return `<td class="${cls}" title="KW ${K.isoWeek(w)}: ${u ? u + ' Tage Urlaub/ZA' : ''}${b ? ' ' + b + ' Tage beantragt' : ''}${k ? ' ' + k + ' Tage krank' : ''}"></td>`;
       }).join('')}</tr>`).join('')}</tbody>
     </table></div>
-    <div class="legend" style="--c:#5b6b7d"><span><i class="v1"></i>1 Tag</span><span><i class="v2"></i>2–3 Tage</span><span><i class="v3"></i>ganze Woche</span><span><i class="k"></i>Krankenstand</span><span class="muted">(Urlaub in der Farbe der Person)</span></div>`;
+    <div class="legend" style="--c:#5b6b7d"><span><i class="v1"></i>1 Tag</span><span><i class="v2"></i>2–3 Tage</span><span><i class="v3"></i>ganze Woche</span><span><i class="b"></i>beantragt</span>${admin ? '<span><i class="k"></i>Krankenstand</span>' : ''}<span class="muted">(Urlaub in der Farbe der Person)</span></div>`;
 
   // Alle Urlaube des Jahres als Liste (zusammenhängende Tage zusammengefasst)
   const all = [];
@@ -131,13 +202,20 @@ function render(main) {
     ${all.length ? [['Geplant', all.filter((r) => r.to >= today)], ['Bereits genommen', all.filter((r) => r.to < today).reverse()]].filter(([, l]) => l.length).map(([h, l]) => `<h3>${h} (${l.reduce((a, r) => a + r.n, 0)} Tage)</h3><ul class="list vac-list">${l.map((r) => `<li class="${r.to < today ? 'past' : r.from <= today ? 'now' : ''}"><span class="dot" style="background:${safeColor(r.e.color)}"></span><div class="grow"><b>${esc(r.e.name)}</b><small>${fmtR(r)}</small></div><span class="small">${r.n} ${r.n === 1 ? 'Tag' : 'Tage'}${r.from <= today && r.to >= today ? ' · <b>jetzt</b>' : ''}</span><button class="btn small" data-act="v-edit" data-e="${esc(r.e.id)}" data-from="${esc(r.from)}" data-to="${esc(r.to)}" aria-label="Urlaub von ${esc(r.e.name)} bearbeiten">Bearbeiten</button></li>`).join('')}</ul>`).join('') : '<p class="muted">Noch keine Urlaube eingetragen.</p>'}
   </section>` : '';
 
+  // Mitarbeiter: Urlaube der Kollegen ab heute (genehmigt und beantragt), damit sich Urlaube nicht doppeln
+  const teamFrom = today > `${y}-01-01` ? today : `${y}-01-01`;
+  const team = !admin && teamFrom <= `${y}-12-31` ? teamAway(plan, teamFrom, `${y}-12-31`, App.cfg.empId) : [];
+  const teamList = !admin ? `<h3>Urlaube der Kollegen ${y}</h3>
+    ${team.length ? `<ul class="list vac-list">${team.map((r) => `<li class="${r.from <= today ? 'now' : ''}"><span class="dot" style="background:${safeColor(r.e.color)}"></span><div class="grow"><b>${esc(r.e.name)}</b><small>${fmtSpan(r.from, r.to)}${r.kind === 'ZA' ? ' · Zeitausgleich' : ''}</small></div>${statusChip(r.status)}</li>`).join('')}</ul>` : '<p class="muted">Ab heute hat sonst niemand Urlaub eingetragen oder beantragt.</p>'}
+    <p class="hint">Hier siehst du nur Name, Zeitraum und ob der Urlaub genehmigt oder erst beantragt ist. Beim Beantragen zeigt die App, wer im gewählten Zeitraum schon weg ist.</p>` : '';
+
   const myDays = !admin ? `<h3>Eingetragene Urlaubstage ${y}</h3><p>${ranges(acc[0].v.tage).join(', ') || '<span class="muted">Keine</span>'}</p>` : '';
 
   // Planer: Urlaubskonten unter der Übersicht, eingeklappt (Zustand wird gemerkt)
   const accFold = admin ? `<details class="saldo-detail acc-fold" ${LS.get('dp.vacAcc') === 'open' ? 'open' : ''}><summary><b>Urlaubskonten aller Mitarbeiter</b> <span class="muted small">(${acc.length} Personen)</span></summary>${accTable.replace('<h3>Urlaubskonto heute (in Tagen)</h3>', '<p class="small muted">Stand heute, in Tagen</p>')}</details>` : '';
   main.innerHTML = toolbar
     + (admin && open.length ? reqList(open, `Offene Anträge (${open.length})`) : '')
-    + (admin ? overview + accFold : accTable + myDays)
+    + (admin ? overview + accFold : accTable + myDays + teamList + overview)
     + (admin ? reqList(reqs.filter((r) => r.status !== 'offen' && r.to >= `${y}-01-01` && r.from <= `${y}-12-31`), 'Erledigte Anträge') : reqList(reqs, 'Meine Anträge'))
     + allList;
   maybeJump(main);
@@ -154,7 +232,7 @@ function writeDays(p, empId, days, status) {
   }
 }
 
-async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDelete }) {
+async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDelete, empId }) {
   const plan = App.plan.obj;
   const t = K.today();
   const kind0 = initial && initial.kind === 'ZA' ? 'ZA' : 'Urlaub';
@@ -163,18 +241,22 @@ async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDel
     body: `
       ${withEmp ? `<label class="field"><span>Mitarbeiter</span><select name="emp">${employeesSorted(plan).map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label>` : ''}
       <input type="hidden" name="from" value=""><input type="hidden" name="to" value="">
-      <p class="small muted rc-hint">Ersten Tag antippen, dann den letzten Tag. Für einen einzelnen Tag einfach zweimal antippen.</p>
+      <p class="small muted rc-hint">Ersten Tag antippen, dann den letzten Tag. Für einen einzelnen Tag einfach zweimal antippen. Tage mit Punkt: da ist schon jemand anderer weg.</p>
       <div class="rcal" id="rcal"></div>
       <div class="seg"><label><input type="radio" name="kind" value="Urlaub" ${kind0 === 'Urlaub' ? 'checked' : ''}><span>Urlaub</span></label><label><input type="radio" name="kind" value="ZA" ${kind0 === 'ZA' ? 'checked' : ''}><span>Zeitausgleich</span></label></div>
       ${withNote ? '<label class="field"><span>Notiz (optional)</span><input name="note" maxlength="120"></label>' : ''}
-      <p class="calc" id="calc"></p>`,
+      <p class="calc" id="calc"></p>
+      <p class="small overlap" id="overlap"></p>`,
     buttons: [{ label: 'Abbrechen', value: null }, ...(withDelete ? [{ label: 'Löschen', kind: 'danger', value: 'del' }] : []), { label: okLabel, kind: 'primary', value: 'ok' }],
     onOpen(root) {
       // Kalender zum Antippen: erster Tipp = Beginn, zweiter = Ende
       let from = (initial && initial.from) || '', to = (initial && initial.to) || '';
       let view = K.parseIso(from || t);
       const box = root.querySelector('#rcal');
+      const who = () => (withEmp ? root.querySelector('[name=emp]').value : empId);
       const upd = () => {
+        const ov = root.querySelector('#overlap');
+        ov.textContent = from ? overlapText(plan, from, to || from, who()) : '';
         root.querySelector('[name=from]').value = from;
         root.querySelector('[name=to]').value = to || from;
         const calc = root.querySelector('#calc');
@@ -188,12 +270,16 @@ async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDel
         const days = K.monthDays(y, m);
         const lead = K.weekday(days[0]);
         const b = to || from;
+        // Tage, an denen Kollegen weg sind (genehmigt oder beantragt), markieren
+        const busy = new Map();
+        for (const r of teamAway(plan, days[0], days[days.length - 1], who())) for (const d of r.days) busy.set(d, [...(busy.get(d) || []), r.e.name]);
         box.innerHTML = `<div class="rc-head"><button type="button" class="icon-btn" data-rc="-1" aria-label="Voriger Monat">‹</button><b>${K.MONATE[m - 1]} ${y}</b><button type="button" class="icon-btn" data-rc="1" aria-label="Nächster Monat">›</button></div>
           <div class="rc-grid">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((w) => `<span class="rc-wd">${w}</span>`).join('')}${'<span></span>'.repeat(lead)}${days.map((d) => {
             const wd = K.weekday(d);
             const cls = [wd >= 5 ? 'we' : '', K.holidayName(d, plan.settings) ? 'hol' : '', d === t ? 'now' : '',
-              from && d >= from && d <= b ? 'sel' : '', d === from ? 'start' : '', d === b && from ? 'end' : ''].filter(Boolean).join(' ');
-            return `<button type="button" class="rc-day ${cls}" data-day="${d}">${K.parseIso(d).d}</button>`;
+              from && d >= from && d <= b ? 'sel' : '', d === from ? 'start' : '', d === b && from ? 'end' : '', busy.has(d) ? 'busy' : ''].filter(Boolean).join(' ');
+            const bt = busy.has(d) ? ` title="Weg: ${esc(busy.get(d).join(', '))}"` : '';
+            return `<button type="button" class="rc-day ${cls}" data-day="${d}"${bt}>${K.parseIso(d).d}</button>`;
           }).join('')}</div>`;
       };
       box.addEventListener('click', (e) => {
@@ -211,6 +297,7 @@ async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDel
         else { to = d; }
         draw(); upd();
       });
+      if (withEmp) root.querySelector('[name=emp]').addEventListener('change', () => { draw(); upd(); });
       draw(); upd();
     },
     onAction(v, root) {
@@ -243,7 +330,7 @@ act('v-edit', async ({ e, from, to }) => {
     if (pe && pe.kind === 'status' && pe.status === 'Urlaub') oldDays.push(d);
   }
   if (!oldDays.length) return;
-  const f = await rangeDialog(`Urlaub bearbeiten: ${emp.name}`, { okLabel: 'Speichern', withDelete: true, initial: { from, to, kind: 'Urlaub' } });
+  const f = await rangeDialog(`Urlaub bearbeiten: ${emp.name}`, { okLabel: 'Speichern', withDelete: true, empId: e, initial: { from, to, kind: 'Urlaub' } });
   if (!f) return;
   if (f.del) {
     if (!(await confirmBox(`Urlaub von ${emp.name} ${K.fmtDate(from, true)}${from !== to ? ' – ' + K.fmtDate(to, true) : ''} löschen (${oldDays.length} ${oldDays.length === 1 ? 'Tag' : 'Tage'})?`, 'Löschen', true))) return;
@@ -262,17 +349,20 @@ act('v-edit', async ({ e, from, to }) => {
 });
 
 act('v-request', async () => {
-  const f = await rangeDialog('Urlaub beantragen', { withNote: true, okLabel: 'Beantragen' });
+  const f = await rangeDialog('Urlaub beantragen', { withNote: true, okLabel: 'Beantragen', empId: App.cfg.empId });
   if (!f) return;
-  App.me.doc.update((o) => {
-    o.requests[randomId(8)] = { from: f.from, to: f.to, kind: f.kind, note: f.note || '', status: 'offen', createdAt: now(), updatedAt: now() };
-  });
+  const id = randomId(8);
+  const req = { from: f.from, to: f.to, kind: f.kind, note: f.note || '', status: 'offen', createdAt: now(), updatedAt: now() };
+  App.me.doc.update((o) => { o.requests[id] = req; });
+  App.plan.update((p) => setPublic(p, App.cfg.empId, id, req));
   toast('Antrag gestellt. Der Planer sieht ihn beim nächsten Öffnen.');
 });
 
 act('v-withdraw', async ({ r }) => {
   if (!(await confirmBox('Antrag zurückziehen?', 'Zurückziehen'))) return;
   App.me.doc.update((o) => { o.requests[r] = { ...o.requests[r], status: 'zurückgezogen', updatedAt: now() }; });
+  const req = App.me.doc.obj.requests[r];
+  if (req) App.plan.update((p) => setPublic(p, App.cfg.empId, r, req));
 });
 
 act('v-approve', async ({ e, r }) => {
@@ -289,6 +379,10 @@ act('v-approve', async ({ e, r }) => {
       if (pe && pe.kind === 'status' && ['Urlaub', 'ZA', 'Krankenstand'].includes(pe.status)) away.push(`${o.name} ${K.fmtDate(d)}`);
     }
   }
+  for (const o of openPublic(plan)) {
+    if (o.emp === e || o.to < req.from || o.from > req.to) continue;
+    away.push(`${plan.employees[o.emp].name} beantragt ${K.fmtDate(o.from > req.from ? o.from : req.from)}–${K.fmtDate(o.to < req.to ? o.to : req.to)}`);
+  }
   const empE = { id: e, ...plan.employees[e] };
   const v = vacationAccount(plan, empE);
   const nT = req.kind === 'ZA' ? 0 : days.filter((d) => !K.holidayName(d, plan.settings) && isWorkDay(empE, d)).length;
@@ -297,6 +391,7 @@ act('v-approve', async ({ e, r }) => {
   if (!(await confirmBox(msg, 'Genehmigen'))) return;
   App.plan.update((p) => writeDays(p, e, days, req.kind || 'Urlaub'));
   doc.update((o) => { o.requests[r] = { ...o.requests[r], status: 'genehmigt', updatedAt: now() }; });
+  App.plan.update((p) => setPublic(p, e, r, { ...req, status: 'genehmigt' }));
   toast('Genehmigt und im Plan eingetragen');
 });
 
@@ -310,6 +405,7 @@ act('v-reject', async ({ e, r }) => {
   });
   if (reason === null) return;
   doc.update((o) => { o.requests[r] = { ...o.requests[r], status: 'abgelehnt', reply: reason, updatedAt: now() }; });
+  App.plan.update((p) => setPublic(p, e, r, { ...doc.obj.requests[r] }));
 });
 
 registerView('vacation', { title: 'Urlaub', icon: '🌴', roles: ['admin', 'employee'], render });
