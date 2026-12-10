@@ -55,7 +55,8 @@ function openPublic(plan) {
   return Object.values(plan.vacPublic || {}).filter((r) => alive(r) && r.status === 'offen' && plan.employees[r.emp] && alive(plan.employees[r.emp]));
 }
 
-// Wer ist zwischen from und to weg? Genehmigt = im Plan als Urlaub/ZA eingetragen, beantragt = offener Antrag.
+// Wer ist zwischen from und to auf Urlaub? Genehmigt = im Plan als Urlaub eingetragen, beantragt = offener Antrag.
+// Zeitausgleich wird hier bewusst nicht gezeigt (Tommy, 2026-12-10).
 // Liefert zusammenhängende Zeiträume pro Person (Sonntage/Feiertage dürfen dazwischen liegen).
 export function teamAway(plan, from, to, exceptId) {
   const out = [];
@@ -64,13 +65,13 @@ export function teamAway(plan, from, to, exceptId) {
     let cur = null;
     for (let d = from; d <= to; d = K.addDays(d, 1)) {
       const pe = planEntry(plan, d, e.id);
-      const st = pe && pe.kind === 'status' && (pe.status === 'Urlaub' || pe.status === 'ZA') ? pe.status : null;
+      const st = pe && pe.kind === 'status' && pe.status === 'Urlaub' ? pe.status : null;
       if (st && cur && cur.kind === st && K.dayNum(d) - K.dayNum(cur.to) <= 2) { cur.to = d; cur.days.push(d); continue; }
       if (st) { cur = { e, kind: st, status: 'genehmigt', from: d, to: d, days: [d] }; out.push(cur); }
     }
   }
   for (const r of openPublic(plan)) {
-    if (r.emp === exceptId || r.to < from || r.from > to) continue;
+    if (r.emp === exceptId || r.kind === 'ZA' || r.to < from || r.from > to) continue;
     const e = { id: r.emp, ...plan.employees[r.emp] };
     const days = requestDays(plan, r.from, r.to).filter((d) => d >= from && d <= to && employed(e, d) && isWorkDay(e, d));
     if (days.length) out.push({ e, kind: r.kind, status: 'beantragt', from: r.from, to: r.to, days });
@@ -78,14 +79,13 @@ export function teamAway(plan, from, to, exceptId) {
   return out.sort((a, b) => a.from.localeCompare(b.from) || a.e.name.localeCompare(b.e.name));
 }
 
-const kindName = (k) => (k === 'ZA' ? 'Zeitausgleich' : 'Urlaub');
 const fmtSpan = (a, b) => (a === b ? `${K.WOCHENTAGE[K.weekday(a)]} ${K.fmtDate(a, true)}` : `${K.fmtDate(a)} – ${K.fmtDate(b, true)}`);
 
 // Kurzer Hinweistext für den Zeitraum-Dialog
 function overlapText(plan, from, to, exceptId) {
   const list = teamAway(plan, from, to, exceptId);
   if (!list.length) return '';
-  return 'Gleichzeitig weg: ' + list.map((r) => `${r.e.name} ${fmtSpan(r.days[0], r.days[r.days.length - 1])} (${r.status === 'beantragt' ? 'beantragt' : kindName(r.kind)})`).join(', ');
+  return 'Gleichzeitig auf Urlaub: ' + list.map((r) => `${r.e.name} ${fmtSpan(r.days[0], r.days[r.days.length - 1])} (${r.status === 'beantragt' ? 'beantragt' : 'genehmigt'})`).join(', ');
 }
 
 // Planer: öffentliche Kopie mit den Anträgen abgleichen (auch für Anträge von vor diesem Update)
@@ -159,7 +159,7 @@ function render(main) {
   for (let w = mon0; w <= `${y}-12-31`; w = K.addDays(w, 7)) weeks.push(w);
   const pend = new Map(); // empId -> Set der beantragten Tage
   for (const r of openPublic(plan)) {
-    if (r.to < `${y}-01-01` || r.from > `${y}-12-31`) continue;
+    if (r.kind === 'ZA' || r.to < `${y}-01-01` || r.from > `${y}-12-31`) continue;
     const s = pend.get(r.emp) || new Set();
     for (const d of requestDays(plan, r.from, r.to)) s.add(d);
     pend.set(r.emp, s);
@@ -174,12 +174,12 @@ function render(main) {
         for (let i = 0; i < 6; i++) {
           const d = K.addDays(w, i);
           const pe = planEntry(plan, d, e.id);
-          if (pe && pe.kind === 'status' && (pe.status === 'Urlaub' || pe.status === 'ZA')) u++;
+          if (pe && pe.kind === 'status' && (pe.status === 'Urlaub' || (admin && pe.status === 'ZA'))) u++;
           else if (ps && ps.has(d)) b++;
           if (admin && pe && pe.kind === 'status' && pe.status === 'Krankenstand') k++;
         }
         const cls = u >= 4 ? 'v3' : u >= 2 ? 'v2' : u ? 'v1' : b ? 'b' : k ? 'k' : '';
-        return `<td class="${cls}" title="KW ${K.isoWeek(w)}: ${u ? u + ' Tage Urlaub/ZA' : ''}${b ? ' ' + b + ' Tage beantragt' : ''}${k ? ' ' + k + ' Tage krank' : ''}"></td>`;
+        return `<td class="${cls}" title="KW ${K.isoWeek(w)}: ${u ? u + (admin ? ' Tage Urlaub/ZA' : ' Tage Urlaub') : ''}${b ? ' ' + b + ' Tage beantragt' : ''}${k ? ' ' + k + ' Tage krank' : ''}"></td>`;
       }).join('')}</tr>`).join('')}</tbody>
     </table></div>
     <div class="legend" style="--c:#5b6b7d"><span><i class="v1"></i>1 Tag</span><span><i class="v2"></i>2–3 Tage</span><span><i class="v3"></i>ganze Woche</span><span><i class="b"></i>beantragt</span>${admin ? '<span><i class="k"></i>Krankenstand</span>' : ''}<span class="muted">(Urlaub in der Farbe der Person)</span></div>`;
@@ -206,7 +206,7 @@ function render(main) {
   const teamFrom = today > `${y}-01-01` ? today : `${y}-01-01`;
   const team = !admin && teamFrom <= `${y}-12-31` ? teamAway(plan, teamFrom, `${y}-12-31`, App.cfg.empId) : [];
   const teamList = !admin ? `<h3>Urlaube der Kollegen ${y}</h3>
-    ${team.length ? `<ul class="list vac-list">${team.map((r) => `<li class="${r.from <= today ? 'now' : ''}"><span class="dot" style="background:${safeColor(r.e.color)}"></span><div class="grow"><b>${esc(r.e.name)}</b><small>${fmtSpan(r.from, r.to)}${r.kind === 'ZA' ? ' · Zeitausgleich' : ''}</small></div>${statusChip(r.status)}</li>`).join('')}</ul>` : '<p class="muted">Ab heute hat sonst niemand Urlaub eingetragen oder beantragt.</p>'}
+    ${team.length ? `<ul class="list vac-list">${team.map((r) => `<li class="${r.from <= today ? 'now' : ''}"><span class="dot" style="background:${safeColor(r.e.color)}"></span><div class="grow"><b>${esc(r.e.name)}</b><small>${fmtSpan(r.from, r.to)}</small></div>${statusChip(r.status)}</li>`).join('')}</ul>` : '<p class="muted">Ab heute hat sonst niemand Urlaub eingetragen oder beantragt.</p>'}
     <p class="hint">Hier siehst du nur Name, Zeitraum und ob der Urlaub genehmigt oder erst beantragt ist. Beim Beantragen zeigt die App, wer im gewählten Zeitraum schon weg ist.</p>` : '';
 
   const myDays = !admin ? `<h3>Eingetragene Urlaubstage ${y}</h3><p>${ranges(acc[0].v.tage).join(', ') || '<span class="muted">Keine</span>'}</p>` : '';
@@ -241,7 +241,7 @@ async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDel
     body: `
       ${withEmp ? `<label class="field"><span>Mitarbeiter</span><select name="emp">${employeesSorted(plan).map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label>` : ''}
       <input type="hidden" name="from" value=""><input type="hidden" name="to" value="">
-      <p class="small muted rc-hint">Ersten Tag antippen, dann den letzten Tag. Für einen einzelnen Tag einfach zweimal antippen. Tage mit Punkt: da ist schon jemand anderer weg.</p>
+      <p class="small muted rc-hint">Ersten Tag antippen, dann den letzten Tag. Für einen einzelnen Tag einfach zweimal antippen. Tage mit Punkt: da hat schon jemand anderer Urlaub.</p>
       <div class="rcal" id="rcal"></div>
       <div class="seg"><label><input type="radio" name="kind" value="Urlaub" ${kind0 === 'Urlaub' ? 'checked' : ''}><span>Urlaub</span></label><label><input type="radio" name="kind" value="ZA" ${kind0 === 'ZA' ? 'checked' : ''}><span>Zeitausgleich</span></label></div>
       ${withNote ? '<label class="field"><span>Notiz (optional)</span><input name="note" maxlength="120"></label>' : ''}
@@ -278,7 +278,7 @@ async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDel
             const wd = K.weekday(d);
             const cls = [wd >= 5 ? 'we' : '', K.holidayName(d, plan.settings) ? 'hol' : '', d === t ? 'now' : '',
               from && d >= from && d <= b ? 'sel' : '', d === from ? 'start' : '', d === b && from ? 'end' : '', busy.has(d) ? 'busy' : ''].filter(Boolean).join(' ');
-            const bt = busy.has(d) ? ` title="Weg: ${esc(busy.get(d).join(', '))}"` : '';
+            const bt = busy.has(d) ? ` title="Urlaub: ${esc(busy.get(d).join(', '))}"` : '';
             return `<button type="button" class="rc-day ${cls}" data-day="${d}"${bt}>${K.parseIso(d).d}</button>`;
           }).join('')}</div>`;
       };
