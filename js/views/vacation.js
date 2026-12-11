@@ -56,22 +56,22 @@ function openPublic(plan) {
 }
 
 // Wer ist zwischen from und to auf Urlaub? Genehmigt = im Plan als Urlaub eingetragen, beantragt = offener Antrag.
-// Zeitausgleich wird hier bewusst nicht gezeigt (Tommy, 2026-12-10).
+// kind = 'Urlaub' oder 'ZA': Zeitausgleich steht getrennt, eingeklappt unter den Urlauben (Tommy, 2026-12-11).
 // Liefert zusammenhängende Zeiträume pro Person (Sonntage/Feiertage dürfen dazwischen liegen).
-export function teamAway(plan, from, to, exceptId) {
+export function teamAway(plan, from, to, exceptId, kind = 'Urlaub') {
   const out = [];
   for (const e of employeesSorted(plan)) {
     if (e.id === exceptId) continue;
     let cur = null;
     for (let d = from; d <= to; d = K.addDays(d, 1)) {
       const pe = planEntry(plan, d, e.id);
-      const st = pe && pe.kind === 'status' && pe.status === 'Urlaub' ? pe.status : null;
+      const st = pe && pe.kind === 'status' && pe.status === kind ? pe.status : null;
       if (st && cur && cur.kind === st && K.dayNum(d) - K.dayNum(cur.to) <= 2) { cur.to = d; cur.days.push(d); continue; }
       if (st) { cur = { e, kind: st, status: 'genehmigt', from: d, to: d, days: [d] }; out.push(cur); }
     }
   }
   for (const r of openPublic(plan)) {
-    if (r.emp === exceptId || r.kind === 'ZA' || r.to < from || r.from > to) continue;
+    if (r.emp === exceptId || (r.kind === 'ZA' ? 'ZA' : 'Urlaub') !== kind || r.to < from || r.from > to) continue;
     const e = { id: r.emp, ...plan.employees[r.emp] };
     const days = requestDays(plan, r.from, r.to).filter((d) => d >= from && d <= to && employed(e, d) && isWorkDay(e, d));
     if (days.length) out.push({ e, kind: r.kind, status: 'beantragt', from: r.from, to: r.to, days });
@@ -185,28 +185,39 @@ function render(main) {
     <div class="legend" style="--c:#5b6b7d"><span><i class="v1"></i>1 Tag</span><span><i class="v2"></i>2–3 Tage</span><span><i class="v3"></i>ganze Woche</span><span><i class="b"></i>beantragt</span>${admin ? '<span><i class="k"></i>Krankenstand</span>' : ''}<span class="muted">(Urlaub in der Farbe der Person)</span></div>`;
 
   // Alle Urlaube des Jahres als Liste (zusammenhängende Tage zusammengefasst)
-  const all = [];
-  for (const e of employeesSorted(plan)) {
-    let cur = null;
-    for (let d = `${y}-01-01`; d <= `${y}-12-31`; d = K.addDays(d, 1)) {
-      const pe = planEntry(plan, d, e.id);
-      const st = pe && pe.kind === 'status' && pe.status === 'Urlaub' ? pe.status : null;
-      if (st && cur && cur.st === st && K.dayNum(d) - K.dayNum(cur.to) <= 2) { cur.to = d; cur.n++; continue; }
-      if (st) { cur = { e, st, from: d, to: d, n: 1 }; all.push(cur); }
+  const collect = (status) => {
+    const out = [];
+    for (const e of employeesSorted(plan)) {
+      let cur = null;
+      for (let d = `${y}-01-01`; d <= `${y}-12-31`; d = K.addDays(d, 1)) {
+        const pe = planEntry(plan, d, e.id);
+        const st = pe && pe.kind === 'status' && pe.status === status ? pe.status : null;
+        if (st && cur && cur.st === st && K.dayNum(d) - K.dayNum(cur.to) <= 2) { cur.to = d; cur.n++; continue; }
+        if (st) { cur = { e, st, from: d, to: d, n: 1 }; out.push(cur); }
+      }
     }
-  }
-  all.sort((a, b) => a.from.localeCompare(b.from) || a.e.name.localeCompare(b.e.name));
+    return out.sort((a, b) => a.from.localeCompare(b.from) || a.e.name.localeCompare(b.e.name));
+  };
+  const all = admin ? collect('Urlaub') : [];
+  const allZA = admin ? collect('ZA') : [];
   const today = K.today();
   const fmtR = (r) => (r.from === r.to ? `${K.WOCHENTAGE[K.weekday(r.from)]} ${K.fmtDate(r.from, true)}` : `${K.fmtDate(r.from)} – ${K.fmtDate(r.to, true)}`);
   const allList = admin ? `<section class="card"><div class="card-head"><h2>Alle Urlaube ${y}</h2></div>
     ${all.length ? [['Geplant', all.filter((r) => r.to >= today)], ['Bereits genommen', all.filter((r) => r.to < today).reverse()]].filter(([, l]) => l.length).map(([h, l]) => `<h3>${h} (${l.reduce((a, r) => a + r.n, 0)} Tage)</h3><ul class="list vac-list">${l.map((r) => `<li class="${r.to < today ? 'past' : r.from <= today ? 'now' : ''}"><span class="dot" style="background:${safeColor(r.e.color)}"></span><div class="grow"><b>${esc(r.e.name)}</b><small>${fmtR(r)}</small></div><span class="small">${r.n} ${r.n === 1 ? 'Tag' : 'Tage'}${r.from <= today && r.to >= today ? ' · <b>jetzt</b>' : ''}</span><button class="btn small" data-act="v-edit" data-e="${esc(r.e.id)}" data-from="${esc(r.from)}" data-to="${esc(r.to)}" aria-label="Urlaub von ${esc(r.e.name)} bearbeiten">Bearbeiten</button></li>`).join('')}</ul>`).join('') : '<p class="muted">Noch keine Urlaube eingetragen.</p>'}
+    ${allZA.length ? (() => {
+      const fut = allZA.filter((r) => r.to >= today), past = allZA.filter((r) => r.to < today).reverse();
+      return `<details class="saldo-detail za-fold"><summary><b>Zeitausgleich ${y}</b> <span class="muted small">(${fut.length} geplant, ${past.length} vorbei)</span></summary>
+        ${[['Geplant', fut], ['Bereits genommen', past]].filter(([, l]) => l.length).map(([h, l]) => `<h3>${h} (${l.reduce((a, r) => a + r.n, 0)} Tage)</h3><ul class="list vac-list">${l.map((r) => `<li class="${r.to < today ? 'past' : r.from <= today ? 'now' : ''}"><span class="dot" style="background:${safeColor(r.e.color)}"></span><div class="grow"><b>${esc(r.e.name)}</b><small>${fmtR(r)}</small></div><span class="small">${r.n} ${r.n === 1 ? 'Tag' : 'Tage'}${r.from <= today && r.to >= today ? ' · <b>jetzt</b>' : ''}</span></li>`).join('')}</ul>`).join('')}</details>`;
+    })() : ''}
   </section>` : '';
 
   // Mitarbeiter: Urlaube der Kollegen ab heute (genehmigt und beantragt), damit sich Urlaube nicht doppeln
   const teamFrom = today > `${y}-01-01` ? today : `${y}-01-01`;
   const team = !admin && teamFrom <= `${y}-12-31` ? teamAway(plan, teamFrom, `${y}-12-31`, App.cfg.empId) : [];
+  const teamZA = !admin && teamFrom <= `${y}-12-31` ? teamAway(plan, teamFrom, `${y}-12-31`, App.cfg.empId, 'ZA') : [];
   const teamList = !admin ? `<h3>Urlaube der Kollegen ${y}</h3>
     ${team.length ? `<ul class="list vac-list">${team.map((r) => `<li class="${r.from <= today ? 'now' : ''}"><span class="dot" style="background:${safeColor(r.e.color)}"></span><div class="grow"><b>${esc(r.e.name)}</b><small>${fmtSpan(r.from, r.to)}</small></div>${statusChip(r.status)}</li>`).join('')}</ul>` : '<p class="muted">Ab heute hat sonst niemand Urlaub eingetragen oder beantragt.</p>'}
+    ${teamZA.length ? `<details class="saldo-detail za-fold"><summary><b>Zeitausgleich der Kollegen</b> <span class="muted small">(${teamZA.length})</span></summary><ul class="list vac-list">${teamZA.map((r) => `<li class="${r.from <= today ? 'now' : ''}"><span class="dot" style="background:${safeColor(r.e.color)}"></span><div class="grow"><b>${esc(r.e.name)}</b><small>${fmtSpan(r.from, r.to)}</small></div>${statusChip(r.status)}</li>`).join('')}</ul></details>` : ''}
     <p class="hint">Hier siehst du nur Name, Zeitraum und ob der Urlaub genehmigt oder erst beantragt ist. Beim Beantragen zeigt die App, wer im gewählten Zeitraum schon weg ist.</p>` : '';
 
   const myDays = !admin ? `<h3>Eingetragene Urlaubstage ${y}</h3><p>${ranges(acc[0].v.tage).join(', ') || '<span class="muted">Keine</span>'}</p>` : '';
