@@ -10,6 +10,7 @@ import { alive, planEntry, resolve, eventsOn, isPublished } from './model.js';
 const PAST_DAYS = 31;      // so weit zurück bleiben Dienste im Kalender
 const AHEAD_DAYS = 120;    // so weit voraus, wenn nichts "veröffentlicht bis" eingestellt ist
 const SKIP_STATUS = new Set(['Frei', 'Feiertag']);
+const AWAY = { Urlaub: 'Urlaub', ZA: 'Zeitausgleich' }; // stehen als zusammenhängende Zeiträume im Kalender, auch nach „veröffentlicht bis“
 
 export function feedPath(emp) {
   const slug = String(emp.name || 'person').normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'person';
@@ -57,6 +58,41 @@ function sourceTime(plan, date, empId, entry) {
   return 0;
 }
 
+// Darf zwischen zwei Urlaubstagen liegen, ohne den Zeitraum zu teilen (Wochenende, Feiertag)
+function bridgeable(plan, d) {
+  const wd = K.weekday(d);
+  return wd >= 5 || !!K.holidayName(d, plan.settings);
+}
+
+// Urlaub und Zeitausgleich der Person ab „from“ als zusammenhängende Zeiträume, dazu offene Anträge.
+// Ganz in der Zukunft geplante Urlaube kommen so auch dann in den Kalender, wenn der Dienstplan dort noch nicht veröffentlicht ist.
+export function awayBlocks(plan, empId, from) {
+  const days = [];
+  for (const [key, pe] of Object.entries(plan.entries)) {
+    if (!alive(pe) || pe.kind !== 'status' || !AWAY[pe.status]) continue;
+    const [d, id] = key.split('|');
+    if (id === empId && d >= from) days.push({ d, kind: pe.status, t: pe.updatedAt || 0 });
+  }
+  days.sort((a, b) => a.d.localeCompare(b.d));
+  const out = [];
+  let cur = null;
+  for (const x of days) {
+    let join = cur && cur.kind === x.kind;
+    for (let g = cur && K.addDays(cur.to, 1); join && g < x.d; g = K.addDays(g, 1)) {
+      if (!bridgeable(plan, g)) join = false;
+    }
+    if (join) { cur.to = x.d; cur.t = Math.max(cur.t, x.t); continue; }
+    cur = { kind: x.kind, from: x.d, to: x.d, t: x.t, status: 'genehmigt' };
+    out.push(cur);
+  }
+  // offene Anträge (öffentliche Kopie im Plan)
+  for (const [key, r] of Object.entries(plan.vacPublic || {})) {
+    if (!alive(r) || r.emp !== empId || r.status !== 'offen' || !r.from || !r.to || r.to < from) continue;
+    out.push({ kind: r.kind === 'ZA' ? 'ZA' : 'Urlaub', from: r.from, to: r.to, t: r.updatedAt || 0, status: 'offen', key });
+  }
+  return out.sort((a, b) => a.from.localeCompare(b.from));
+}
+
 export function buildIcs(plan, empId, today = K.today()) {
   const emp = plan.employees[empId];
   const s = plan.settings;
@@ -73,6 +109,7 @@ export function buildIcs(plan, empId, today = K.today()) {
     if (!isPublished(plan, d)) continue;
     const entry = planEntry(plan, d, empId);
     if (!entry) continue;
+    if (entry.source === 'plan' && entry.kind === 'status' && AWAY[entry.status]) continue; // siehe awayBlocks
     const r = resolve(plan, entry, { id: empId, ...emp }, d);
     if (!r) continue;
     const desc = [];
@@ -106,6 +143,21 @@ export function buildIcs(plan, empId, today = K.today()) {
     const events = eventsOn(plan, d).map((x) => x.title);
     if (events.length) desc.push('Im Shop: ' + events.join(' · '));
     if (desc.length) ev.push(`DESCRIPTION:${escText(desc.join('\n'))}`);
+    ev.push('END:VEVENT');
+    lines.push(...ev);
+  }
+  for (const b of awayBlocks(plan, empId, from)) {
+    const name = AWAY[b.kind];
+    const uid = b.status === 'offen' ? `antrag-${b.key}` : `${b.kind.toLowerCase()}-${ymd(b.from)}-${empId}`;
+    const ev = [
+      'BEGIN:VEVENT',
+      `UID:${escText(uid)}@dienstplaner`,
+      `DTSTAMP:${stamp(b.t)}`,
+      `DTSTART;VALUE=DATE:${ymd(b.from)}`, `DTEND;VALUE=DATE:${ymd(K.addDays(b.to, 1))}`,
+      `SUMMARY:${escText(b.status === 'offen' ? name + ' (beantragt)' : name)}`,
+      'TRANSP:TRANSPARENT',
+    ];
+    if (b.status === 'offen') ev.push('STATUS:TENTATIVE', 'DESCRIPTION:Antrag noch nicht genehmigt');
     ev.push('END:VEVENT');
     lines.push(...ev);
   }
