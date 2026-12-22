@@ -21,9 +21,13 @@ export function missingTimes(empId) {
   if (emp.noTimes) return null;
   const from = plan.settings.saldoFrom || '0000-00-00';
   const mon = K.addDays(K.mondayOf(K.today()), -7);
+  // Tage mit offenem (rückwirkendem) Urlaubsantrag nicht anmahnen
+  const doc = empDoc(empId);
+  const asked = Object.values((doc && doc.obj && doc.obj.requests) || {}).filter((r) => alive(r) && r.status === 'offen');
   const out = [];
   for (let i = 0; i < 7; i++) {
     const d = K.addDays(mon, i);
+    if (asked.some((r) => d >= r.from && d <= r.to)) continue;
     if (d < from || !employed(emp, d) || !isPublished(plan, d)) continue;
     const r = resolve(plan, planEntry(plan, d, empId), emp, d);
     if (r && (r.type === 'shift' || r.status === 'ZA') && (!alive(times[d]) || (!times[d].status && K.parseTime(times[d].end) === null))) out.push(d);
@@ -45,7 +49,12 @@ export function collect() {
       const doc = empDoc(e.id);
       if (doc && doc.obj) {
         for (const r of Object.values(doc.obj.requests || {})) {
-          if (alive(r) && r.status === 'offen') todo.push({ icon: '🌴', text: `${e.name} beantragt ${r.kind || 'Urlaub'} ${fmtRange(r.from, r.to)}`, view: 'vacation' });
+          if (alive(r) && r.kind === 'Krankenstand') {
+            if (r.status === 'gemeldet') news.push({ at: r.updatedAt, icon: '🤒', text: `${e.name} ist krank gemeldet: ${fmtRange(r.from, r.to)}${r.retro ? ' (rückwirkend)' : ''}`, sub: [r.note, (r.vacant || []).length ? `Urlaub/Zeitausgleich am ${r.vacant.map((d) => K.fmtDate(d)).join(', ')} blieb stehen, bitte prüfen` : ''].filter(Boolean).join(' · '), view: 'plan', date: r.from });
+            else if (r.status === 'zurückgezogen') news.push({ at: r.updatedAt, icon: '↩️', text: `${e.name} hat die Krankmeldung ${fmtRange(r.from, r.to)} zurückgenommen`, view: 'plan', date: r.from });
+            continue;
+          }
+          if (alive(r) && r.status === 'offen') todo.push({ icon: '🌴', text: `${e.name} beantragt ${r.kind || 'Urlaub'} ${fmtRange(r.from, r.to)}${r.retro ? ' (rückwirkend)' : ''}`, view: 'vacation' });
           if (alive(r) && r.status === 'zurückgezogen') news.push({ at: r.updatedAt, icon: '↩️', text: `${e.name} hat den Antrag ${fmtRange(r.from, r.to)} zurückgezogen` });
         }
       }

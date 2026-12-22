@@ -3,7 +3,7 @@
 import { App, registerView, isAdmin, empDoc } from '../app.js';
 import { esc, safeColor, act, openModal, toast, formData, confirmBox } from '../ui.js';
 import * as K from '../calc.js';
-import { tracked, employeesSorted, vacationAccount, requestDays, employed, entryKey, planEntry, alive, dayTarget, setEntry, sollDay, isWorkDay } from '../model.js';
+import { tracked, employeesSorted, vacationAccount, requestDays, employed, entryKey, planEntry, alive, dayTarget, setEntry, sollDay, isWorkDay, sickDays, writeSick, undoSick } from '../model.js';
 import { now } from '../store.js';
 import { randomId } from '../crypto.js';
 import { maybeJump, jumpToggleHtml } from '../jump.js';
@@ -36,7 +36,7 @@ function allRequests() {
 }
 
 function statusChip(s) {
-  const c = { offen: '#c48a10', genehmigt: '#2e9d5b', abgelehnt: '#c0392b', zurückgezogen: '#9aa3ad' }[s] || '#888';
+  const c = { offen: '#c48a10', genehmigt: '#2e9d5b', gemeldet: '#c0392b', abgelehnt: '#c0392b', zurückgezogen: '#9aa3ad' }[s] || '#888';
   return `<span class="chip" style="--c:${c}">${esc(s)}</span>`;
 }
 
@@ -122,7 +122,7 @@ function render(main) {
       <div class="nav-group">
         ${jumpToggleHtml()}
         ${admin ? '<button class="btn small ghost" data-act="vac-pdf">PDF</button>' : ''}
-        ${admin ? '<button class="btn small primary" data-act="v-enter">Urlaub eintragen</button>' : '<button class="btn small primary" data-act="v-request">Urlaub beantragen</button>'}
+        ${admin ? '<button class="btn small primary" data-act="v-enter">Urlaub eintragen</button>' : '<button class="btn small" data-act="v-sick">Krank melden</button><button class="btn small primary" data-act="v-request">Urlaub beantragen</button>'}
       </div>
     </div>`;
 
@@ -143,13 +143,15 @@ function render(main) {
   const reqList = (list, title) => list.length ? `
     <h3>${title}</h3>
     <ul class="req-list">${list.map((r) => {
-      const days = requestDays(plan, r.from, r.to).filter((d) => employed(r.emp, d));
+      const sick = r.kind === 'Krankenstand';
+      const n = sick ? Object.keys(r.prev || {}).length : requestDays(plan, r.from, r.to).filter((d) => employed(r.emp, d)).length;
       return `<li>
-        <div><b>${admin ? esc(r.emp.name) + ': ' : ''}${esc(r.kind || 'Urlaub')} ${K.fmtDate(r.from, true)} – ${K.fmtDate(r.to, true)}</b>
-        <small>${days.length} Tage${r.note ? ' · ' + esc(r.note) : ''}${r.reply ? ' · Antwort: ' + esc(r.reply) : ''}</small></div>
+        <div><b>${admin ? esc(r.emp.name) + ': ' : ''}${esc(r.kind || 'Urlaub')} ${fmtSpan(r.from, r.to)}</b>
+        <small>${n} ${n === 1 ? 'Tag' : 'Tage'}${r.retro ? ' · rückwirkend' : ''}${r.note ? ' · ' + esc(r.note) : ''}${r.reply ? ' · Antwort: ' + esc(r.reply) : ''}</small></div>
         <div class="req-actions">${statusChip(r.status)}
           ${admin && r.status === 'offen' ? `<button class="btn small primary" data-act="v-approve" data-e="${esc(r.emp.id)}" data-r="${esc(r.id)}">Genehmigen</button><button class="btn small" data-act="v-reject" data-e="${esc(r.emp.id)}" data-r="${esc(r.id)}">Ablehnen</button>` : ''}
           ${!admin && r.status === 'offen' ? `<button class="btn small" data-act="v-withdraw" data-r="${esc(r.id)}">Zurückziehen</button>` : ''}
+          ${!admin && sick && r.status === 'gemeldet' ? `<button class="btn small" data-act="v-sick-undo" data-r="${esc(r.id)}">Zurücknehmen</button>` : ''}
         </div></li>`;
     }).join('')}</ul>` : '';
 
@@ -227,7 +229,7 @@ function render(main) {
   main.innerHTML = toolbar
     + (admin && open.length ? reqList(open, `Offene Anträge (${open.length})`) : '')
     + (admin ? overview + accFold : accTable + myDays + teamList + overview)
-    + (admin ? reqList(reqs.filter((r) => r.status !== 'offen' && r.to >= `${y}-01-01` && r.from <= `${y}-12-31`), 'Erledigte Anträge') : reqList(reqs, 'Meine Anträge'))
+    + (admin ? reqList(reqs.filter((r) => r.status !== 'offen' && r.to >= `${y}-01-01` && r.from <= `${y}-12-31`), 'Erledigte Anträge und Krankmeldungen') : reqList(reqs, 'Meine Anträge und Krankmeldungen'))
     + allList;
   maybeJump(main);
 }
@@ -243,7 +245,20 @@ function writeDays(p, empId, days, status) {
   }
 }
 
-async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDelete, empId }) {
+// Tage im Zeitraum, für die schon Zeiten erfasst sind
+function recordedDays(empId, from, to) {
+  const doc = empDoc(empId);
+  const times = (doc && doc.obj && doc.obj.times) || {};
+  return requestDays(App.plan.obj, from, to).filter((d) => alive(times[d]));
+}
+
+// Aufruf aus dem Dialog eines Tages (Plan/Zeiten): diesen zuerst schließen
+function closeModals() {
+  document.querySelectorAll('.modal-wrap').forEach((w) => w.remove());
+  document.body.classList.remove('modal-open');
+}
+
+async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDelete, empId, sick }) {
   const plan = App.plan.obj;
   const t = K.today();
   const kind0 = initial && initial.kind === 'ZA' ? 'ZA' : 'Urlaub';
@@ -252,10 +267,10 @@ async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDel
     body: `
       ${withEmp ? `<label class="field"><span>Mitarbeiter</span><select name="emp">${employeesSorted(plan).map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label>` : ''}
       <input type="hidden" name="from" value=""><input type="hidden" name="to" value="">
-      <p class="small muted rc-hint">Ersten Tag antippen, dann den letzten Tag. Für einen einzelnen Tag einfach zweimal antippen. Tage mit Punkt: da hat schon jemand anderer Urlaub.</p>
+      <p class="small muted rc-hint">Ersten Tag antippen, dann den letzten Tag. Für einen einzelnen Tag einfach zweimal antippen.${withNote ? ' Rückwirkend geht auch: mit ‹ zurückblättern.' : ''}${sick ? '' : ' Tage mit Punkt: da hat schon jemand anderer Urlaub.'}</p>
       <div class="rcal" id="rcal"></div>
-      <div class="seg"><label><input type="radio" name="kind" value="Urlaub" ${kind0 === 'Urlaub' ? 'checked' : ''}><span>Urlaub</span></label><label><input type="radio" name="kind" value="ZA" ${kind0 === 'ZA' ? 'checked' : ''}><span>Zeitausgleich</span></label></div>
-      ${withNote ? '<label class="field"><span>Notiz (optional)</span><input name="note" maxlength="120"></label>' : ''}
+      <div class="seg" ${sick ? 'hidden' : ''}><label><input type="radio" name="kind" value="Urlaub" ${kind0 === 'Urlaub' ? 'checked' : ''}><span>Urlaub</span></label><label><input type="radio" name="kind" value="ZA" ${kind0 === 'ZA' ? 'checked' : ''}><span>Zeitausgleich</span></label></div>
+      ${withNote ? `<label class="field"><span>Notiz (optional, sieht nur der Planer)</span><input name="note" maxlength="120" placeholder="${sick ? 'z. B. Krankmeldung vom Arzt folgt' : 'z. B. Notfall in der Familie'}"></label>` : ''}
       <p class="calc" id="calc"></p>
       <p class="small overlap" id="overlap"></p>`,
     buttons: [{ label: 'Abbrechen', value: null }, ...(withDelete ? [{ label: 'Löschen', kind: 'danger', value: 'del' }] : []), { label: okLabel, kind: 'primary', value: 'ok' }],
@@ -267,14 +282,20 @@ async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDel
       const who = () => (withEmp ? root.querySelector('[name=emp]').value : empId);
       const upd = () => {
         const ov = root.querySelector('#overlap');
-        ov.textContent = from ? overlapText(plan, from, to || from, who()) : '';
+        ov.textContent = from && !sick ? overlapText(plan, from, to || from, who()) : '';
         root.querySelector('[name=from]').value = from;
         root.querySelector('[name=to]').value = to || from;
         const calc = root.querySelector('#calc');
         if (!from) { calc.textContent = ''; return; }
         const b = to || from;
         const n = requestDays(plan, from, b).filter((d) => K.weekday(d) < 5).length;
-        calc.textContent = `${K.fmtDate(from, true)}${b !== from ? ` bis ${K.fmtDate(b, true)}` : ''}: ${n} Arbeitstage (Mo–Fr, ohne Feiertage)${to ? '' : ' · jetzt den letzten Tag antippen'}`;
+        const retro = withNote && from < t ? ' · rückwirkend' : '';
+        if (sick) {
+          const s = sickDays(plan, empId, from, b);
+          calc.textContent = `${fmtSpan(from, b)}: ${s.write.length} ${s.write.length === 1 ? 'Tag' : 'Tage'} Krankenstand${retro}${s.vacant.length ? ` · ${s.vacant.length} ${s.vacant.length === 1 ? 'Tag' : 'Tage'} Urlaub/Zeitausgleich bleiben vorerst, der Planer entscheidet` : ''}${to ? '' : ' · jetzt den letzten Tag antippen'}`;
+          return;
+        }
+        calc.textContent = `${K.fmtDate(from, true)}${b !== from ? ` bis ${K.fmtDate(b, true)}` : ''}: ${n} Arbeitstage (Mo–Fr, ohne Feiertage)${retro}${to ? '' : ' · jetzt den letzten Tag antippen'}`;
       };
       const draw = () => {
         const { y, m } = view;
@@ -283,7 +304,7 @@ async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDel
         const b = to || from;
         // Tage, an denen Kollegen weg sind (genehmigt oder beantragt), markieren
         const busy = new Map();
-        for (const r of teamAway(plan, days[0], days[days.length - 1], who())) for (const d of r.days) busy.set(d, [...(busy.get(d) || []), r.e.name]);
+        if (!sick) for (const r of teamAway(plan, days[0], days[days.length - 1], who())) for (const d of r.days) busy.set(d, [...(busy.get(d) || []), r.e.name]);
         box.innerHTML = `<div class="rc-head"><button type="button" class="icon-btn" data-rc="-1" aria-label="Voriger Monat">‹</button><b>${K.MONATE[m - 1]} ${y}</b><button type="button" class="icon-btn" data-rc="1" aria-label="Nächster Monat">›</button></div>
           <div class="rc-grid">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((w) => `<span class="rc-wd">${w}</span>`).join('')}${'<span></span>'.repeat(lead)}${days.map((d) => {
             const wd = K.weekday(d);
@@ -316,6 +337,15 @@ async function rangeDialog(title, { withEmp, withNote, okLabel, initial, withDel
       if (v === 'del') return { del: true };
       const f = formData(root);
       if (!f.from || !f.to || f.to < f.from) { toast('Zeitraum prüfen', 'error'); return false; }
+      if (withNote) {
+        // erfasste Arbeitszeit würde zusätzlich zählen: zuerst löschen
+        const rec = recordedDays(empId, f.from, f.to);
+        if (rec.length) { toast(`Am ${rec.map((d) => K.fmtDate(d)).join(', ')} sind schon Zeiten erfasst. Bitte zuerst unter „Zeiten“ löschen oder den Zeitraum ändern.`, 'error'); return false; }
+      }
+      if (sick) {
+        const s = sickDays(App.plan.obj, empId, f.from, f.to);
+        if (!s.write.length && !s.vacant.length) { toast('In diesem Zeitraum hast du keine Arbeitstage oder bist schon krank gemeldet', 'error'); return false; }
+      }
       return f;
     },
   });
@@ -359,11 +389,12 @@ act('v-edit', async ({ e, from, to }) => {
   toast(`Geändert: ${K.fmtDate(f.from, true)}${f.from !== f.to ? ' – ' + K.fmtDate(f.to, true) : ''}`);
 });
 
-act('v-request', async () => {
-  const f = await rangeDialog('Urlaub beantragen', { withNote: true, okLabel: 'Beantragen', empId: App.cfg.empId });
+act('v-request', async ({ d }) => {
+  closeModals();
+  const f = await rangeDialog('Urlaub beantragen', { withNote: true, okLabel: 'Beantragen', empId: App.cfg.empId, initial: d ? { from: d, to: d } : null });
   if (!f) return;
   const id = randomId(8);
-  const req = { from: f.from, to: f.to, kind: f.kind, note: f.note || '', status: 'offen', createdAt: now(), updatedAt: now() };
+  const req = { from: f.from, to: f.to, kind: f.kind, note: f.note || '', status: 'offen', retro: f.from < K.today(), createdAt: now(), updatedAt: now() };
   App.me.doc.update((o) => { o.requests[id] = req; });
   App.plan.update((p) => setPublic(p, App.cfg.empId, id, req));
   toast('Antrag gestellt. Der Planer sieht ihn beim nächsten Öffnen.');
@@ -374,6 +405,32 @@ act('v-withdraw', async ({ r }) => {
   App.me.doc.update((o) => { o.requests[r] = { ...o.requests[r], status: 'zurückgezogen', updatedAt: now() }; });
   const req = App.me.doc.obj.requests[r];
   if (req) App.plan.update((p) => setPublic(p, App.cfg.empId, r, req));
+});
+
+// Krank melden (Mitarbeiter): steht sofort im Plan, der Planer bekommt einen Hinweis.
+// Die Meldung selbst (mit Notiz und den bisherigen Einträgen) liegt verschlüsselt im Mitarbeiter-Dokument.
+act('v-sick', async ({ d }) => {
+  closeModals();
+  const empId = App.cfg.empId;
+  const f = await rangeDialog('Krank melden', { withNote: true, okLabel: 'Krank melden', empId, sick: true, initial: d ? { from: d, to: d } : null });
+  if (!f) return;
+  const id = randomId(8);
+  const t = now();
+  const { write, vacant } = sickDays(App.plan.obj, empId, f.from, f.to);
+  let prev = {};
+  App.plan.update((p) => { prev = writeSick(p, empId, write, t); });
+  App.me.doc.update((o) => { o.requests[id] = { from: f.from, to: f.to, kind: 'Krankenstand', note: f.note || '', status: 'gemeldet', retro: f.from < K.today(), prev, vacant, createdAt: t, updatedAt: t }; });
+  toast('Krank gemeldet. Gute Besserung!');
+});
+
+act('v-sick-undo', async ({ r }) => {
+  const req = App.me.doc.obj.requests[r];
+  if (!req || req.status !== 'gemeldet') return;
+  if (!(await confirmBox(`Krankmeldung ${fmtSpan(req.from, req.to)} zurücknehmen? Deine bisherigen Dienste kommen wieder in den Plan.`, 'Zurücknehmen'))) return;
+  const t = now();
+  App.plan.update((p) => undoSick(p, App.cfg.empId, req.prev, t));
+  App.me.doc.update((o) => { o.requests[r] = { ...o.requests[r], status: 'zurückgezogen', updatedAt: t }; });
+  toast('Krankmeldung zurückgenommen');
 });
 
 act('v-approve', async ({ e, r }) => {
@@ -397,7 +454,8 @@ act('v-approve', async ({ e, r }) => {
   const empE = { id: e, ...plan.employees[e] };
   const v = vacationAccount(plan, empE);
   const nT = req.kind === 'ZA' ? 0 : days.filter((d) => !K.holidayName(d, plan.settings) && isWorkDay(empE, d)).length;
-  const msg = `${plan.employees[e].name}: ${req.kind || 'Urlaub'} ${K.fmtDate(req.from, true)}–${K.fmtDate(req.to, true)} genehmigen?${nT ? ` Rest danach ${K.fmtNum(Math.round((v.restT - nT) * 10) / 10)} Tage.` : ''}`
+  const worked = recordedDays(e, req.from, req.to);
+  const msg = `${plan.employees[e].name}: ${req.kind || 'Urlaub'} ${K.fmtDate(req.from, true)}–${K.fmtDate(req.to, true)} genehmigen?${req.from < K.today() ? ' Der Antrag gilt rückwirkend.' : ''}${worked.length ? ` Achtung: Am ${worked.map((d) => K.fmtDate(d)).join(', ')} sind Arbeitszeiten erfasst.` : ''}${nT ? ` Rest danach ${K.fmtNum(Math.round((v.restT - nT) * 10) / 10)} Tage.` : ''}`
     + (away.length ? ` Gleichzeitig weg: ${away.slice(0, 8).join(', ')}${away.length > 8 ? ' …' : ''}` : '');
   if (!(await confirmBox(msg, 'Genehmigen'))) return;
   App.plan.update((p) => writeDays(p, e, days, req.kind || 'Urlaub'));

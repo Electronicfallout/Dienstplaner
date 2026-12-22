@@ -168,7 +168,8 @@ async function editTime(d) {
       </div>
       <p class="small muted" ${plannedZA ? 'hidden' : ''}>Hast du eine andere Pause gemacht, trag die Minuten bei „Pause“ ein (auch 0). Leer lassen = automatisch ${esc(s.pauseMin)} min ab ${esc(s.pauseAfterH)} h.</p>
       <label class="field"><span>Notiz</span><input name="note" maxlength="100" value="${esc((cur && cur.note) || '')}" placeholder="z. B. länger wegen Event"></label>
-      <p class="calc" id="calc"></p>`,
+      <p class="calc" id="calc"></p>
+      ${!isAdmin() ? `<p class="btn-row"><button class="link" type="button" data-act="v-sick" data-d="${esc(d)}">🤒 Krank melden</button><button class="link" type="button" data-act="v-request" data-d="${esc(d)}">🌴 Urlaub beantragen</button></p>` : ''}`,
     buttons: [
       ...(cur ? [{ label: 'Löschen', value: 'del', kind: 'ghost' }] : []),
       { label: 'Abbrechen', value: null },

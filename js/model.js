@@ -346,6 +346,46 @@ export function requestDays(plan, from, to) {
   return out;
 }
 
+// Welche dieser Tage bekommen „Krankenstand“, wenn sich jemand krank meldet?
+//   write  = Tage mit Dienst (oder Arbeitstage ohne Eintrag)
+//   vacant = genehmigter Urlaub/Zeitausgleich: bleibt stehen, darüber entscheidet der Planer
+// Freie Tage und schon eingetragener Krankenstand bleiben unverändert.
+export function sickDays(plan, empId, from, to) {
+  const emp = { id: empId, ...plan.employees[empId] };
+  const write = [], vacant = [];
+  for (const d of requestDays(plan, from, to)) {
+    if (!employed(emp, d)) continue;
+    const pe = planEntry(plan, d, empId);
+    if (pe && pe.kind === 'status') { if (pe.status === 'Urlaub' || pe.status === 'ZA') vacant.push(d); continue; }
+    if (pe || isWorkDay(emp, d)) write.push(d);
+  }
+  return { write, vacant };
+}
+
+// Krankenstand eintragen (mutiert plan). Liefert die bisherigen ausdrücklichen Einträge, um das zurücknehmen zu können.
+export function writeSick(plan, empId, days, t) {
+  const emp = { id: empId, ...plan.employees[empId] };
+  const prev = {};
+  for (const d of days) {
+    const cur = plan.entries[entryKey(d, empId)];
+    if (alive(cur)) { const { updatedAt, ...rec } = cur; prev[d] = rec; } else prev[d] = null;
+    const rec = { kind: 'status', status: 'Krankenstand' };
+    // Samstag mit Soll aus „Ersatzfrei Samstag“: dieses Soll gutschreiben, sonst gäbe es Minusstunden
+    const soll = sollAt(plan, emp, d);
+    if (soll > sollDay(emp, d, plan.settings)) rec.credit = Math.round(soll * 100) / 100;
+    setEntry(plan, d, empId, rec, t);
+  }
+  return prev;
+}
+
+// Krankmeldung zurücknehmen: nur Tage, die noch auf Krankenstand stehen, bekommen den alten Eintrag zurück
+export function undoSick(plan, empId, prev, t) {
+  for (const [d, rec] of Object.entries(prev || {})) {
+    const cur = plan.entries[entryKey(d, empId)];
+    if (alive(cur) && cur.kind === 'status' && cur.status === 'Krankenstand') setEntry(plan, d, empId, rec, t);
+  }
+}
+
 export { durationMin };
 
 // ---------- Veröffentlichung und Änderungsprotokoll ----------
@@ -376,7 +416,7 @@ export function setEntry(plan, date, empId, rec, t) {
     // mehrere Änderungen am selben Tag/Person innerhalb kurzer Zeit zusammenfassen
     const id = `${date}|${empId}|${Math.floor(t / 600000)}`;
     const prev = plan.changes[id];
-    plan.changes[id] = { date, empId, from: prev ? prev.from : before, to: after, at: t, updatedAt: t };
+    plan.changes[id] = { date, empId, from: alive(prev) ? prev.from : before, to: after, at: t, updatedAt: t };
     if (plan.changes[id].from === after) plan.changes[id] = { deleted: true, updatedAt: t };
   }
 }

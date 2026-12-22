@@ -183,6 +183,7 @@ export async function propose(date, planerFor = null) {
     title: planer ? `${name(plan, me)} · ${day(date)}: ${mine}` : `${day(date)}: ${mine}`,
     body: `
       ${!planer && date <= K.today() && !(plan.employees[me] || {}).noTimes ? `<p><button class="link" type="button" data-act="plan-time" data-d="${esc(date)}">⏱ Heutige Arbeitszeit eintragen</button></p>` : ''}
+      ${planer ? '' : `<p class="btn-row"><button class="link" type="button" data-act="v-sick" data-d="${esc(date)}">🤒 Krank melden</button><button class="link" type="button" data-act="v-request" data-d="${esc(date)}">🌴 Urlaub beantragen</button></p>`}
       <div class="seg" ${planer ? 'hidden' : ''}>
         <label><input type="radio" name="kind" value="swap" checked><span>Mit jemandem tauschen</span></label>
         <label><input type="radio" name="kind" value="change"><span>Andere Zeit</span></label>
