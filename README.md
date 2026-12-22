@@ -9,7 +9,8 @@ Dienstplan, Urlaubsplanung und Zeiterfassung für ein kleines Team. Läuft im Br
 - **Dienstplan** als Wochen- und Monatsansicht. Schichten antippen statt Zeiten tippen, Stunden werden automatisch berechnet.
 - **Pausenregel:** Dauert ein Dienst länger als 6 Stunden, werden 30 Minuten Pause abgezogen (einstellbar).
 - **Fixer Wochenplan** pro Person, österreichische Feiertage automatisch, Events im Shop und Anmerkungen pro Tag.
-- **Urlaub:** Anspruch (5 Wochen × Wochenstunden, Teilzeit automatisch anteilig), genommen, geplant, Rest. Mitarbeiter stellen Anträge, der Planer genehmigt, und der Urlaub steht dann im Plan. Jahresübersicht „Wer ist wann weg?“.
+- **Urlaub:** Anspruch (5 Wochen × Wochenstunden, Teilzeit automatisch anteilig), genommen, geplant, Rest. Mitarbeiter stellen Anträge, der Planer genehmigt, und der Urlaub steht dann im Plan. Anträge gehen auch rückwirkend (z. B. Notfall). Jahresübersicht „Wer ist wann weg?“.
+- **Krankenstand:** Mitarbeiter melden sich selbst krank, von–bis und auch rückwirkend. Das steht sofort im Plan, der Planer bekommt einen Hinweis.
 - **Zeiterfassung:** Mitarbeiter tragen ihre tatsächlichen Zeiten ein („Wie geplant“ mit einem Tipp). Soll/Ist pro Monat und ein laufendes Zeitkonto (Plus-/Minusstunden).
 - **Drucken** und **Excel-Export** pro Monat, **Import** der alten Excel-Dienstpläne (ein Blatt pro Monat).
 - Funktioniert **offline** und gleicht später ab. Ändern zwei Geräte gleichzeitig, werden die Änderungen zusammengeführt statt überschrieben.
