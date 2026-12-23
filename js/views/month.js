@@ -55,6 +55,7 @@ function render(main) {
         <button class="btn small" data-act="month" data-d="0">Heute</button>
       </div>
       <div class="nav-group">
+        ${admin ? '<button class="btn small primary" data-act="publish" data-scope="month">Veröffentlichen</button>' : ''}
         <button class="btn small ghost" data-act="print">Drucken</button>
         ${jumpToggleHtml()}
         <span class="zoom-group"><button class="icon-btn small" data-act="mzoom" data-f="0.85" aria-label="Verkleinern">−</button><button class="btn small ghost" data-act="mzoom" data-f="0" id="mzoom" title="Zoom zurücksetzen">${Math.round(zoom * 100)} %</button><button class="icon-btn small" data-act="mzoom" data-f="1.18" aria-label="Vergrößern">+</button></span>

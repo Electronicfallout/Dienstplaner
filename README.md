@@ -6,7 +6,7 @@ Dienstplan, Urlaubsplanung und Zeiterfassung für ein kleines Team. Läuft im Br
 
 ## Was die App kann
 
-- **Dienstplan** als Wochen- und Monatsansicht. Schichten antippen statt Zeiten tippen, Stunden werden automatisch berechnet.
+- **Dienstplan** als Wochen- und Monatsansicht. Schichten antippen statt Zeiten tippen, Stunden werden automatisch berechnet. Veröffentlichen geht aus beiden Ansichten (Woche: bis Sonntag, Monat: bis Monatsende oder anderes Datum).
 - **Pausenregel:** Dauert ein Dienst länger als 6 Stunden, werden 30 Minuten Pause abgezogen (einstellbar).
 - **Fixer Wochenplan** pro Person, österreichische Feiertage automatisch, Events im Shop und Anmerkungen pro Tag.
 - **Urlaub:** Anspruch (5 Wochen × Wochenstunden, Teilzeit automatisch anteilig), genommen, geplant, Rest. Mitarbeiter stellen Anträge, der Planer genehmigt, und der Urlaub steht dann im Plan. Anträge gehen auch rückwirkend (z. B. Notfall). Jahresübersicht „Wer ist wann weg?“.
