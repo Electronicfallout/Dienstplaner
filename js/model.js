@@ -500,11 +500,44 @@ export function recurringText(r) {
   return `jeden ${wd}`;
 }
 
+// ---------- Events von der Homepage ----------
+// Liste aus events.json: [{ id: 'nummer|datum', date, start, title }]. Der Planer kann einzelne ausblenden:
+// plan.shopHide[id] = { hidden, updatedAt }
+
+let shopEvents = new Map(); // datum -> [event]
+
+export function setShopEvents(list) {
+  shopEvents = new Map();
+  for (const e of Array.isArray(list) ? list : []) {
+    if (!e || typeof e.id !== 'string' || typeof e.title !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)) continue;
+    const start = /^\d{2}:\d{2}$/.test(e.start) ? e.start : '';
+    shopEvents.set(e.date, [...(shopEvents.get(e.date) || []), { id: e.id, date: e.date, start, title: e.title }]);
+  }
+}
+
+export function shopEventsFrom(date) {
+  return [...shopEvents.values()].flat().filter((e) => e.date >= date).sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+}
+
+export function shopHidden(plan, id) { return !!(plan.shopHide && plan.shopHide[id] && plan.shopHide[id].hidden); }
+
+const plain = (s) => String(s).toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+// Homepage-Events eines Tages mit hidden/dup (dup = steht schon von Hand mit gleichem Namen drin)
+export function shopEventsOn(plan, date) {
+  const day = plan.days[date];
+  const manual = alive(day) && day.event ? day.event.split(' · ').map(plain) : [];
+  return (shopEvents.get(date) || []).map((e) => ({ ...e, hidden: shopHidden(plan, e.id), dup: manual.includes(plain(e.title)) }));
+}
+
 // Alle Events eines Tages: [{title, recurring, noPrint}]
 export function eventsOn(plan, date) {
   const out = [];
   const day = plan.days[date];
   if (alive(day) && day.event) out.push({ title: day.event, recurring: false, noPrint: false });
+  for (const e of shopEventsOn(plan, date)) {
+    if (!e.hidden && !e.dup) out.push({ title: [e.title, e.start].filter(Boolean).join(' '), recurring: false, noPrint: false, shop: true });
+  }
   for (const r of recurringOn(plan, date)) {
     if (r.id === MEETING_ID && out.length && isMeeting(out[0].title)) continue; // von Hand eingetragen: nicht doppelt zeigen
     out.push({ title: [r.title, timeText(r.start, r.end)].filter(Boolean).join(' '), recurring: true, noPrint: !!r.noPrint, id: r.id });
