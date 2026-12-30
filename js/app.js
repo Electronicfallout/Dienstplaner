@@ -4,7 +4,7 @@ import { LS, LocalProvider, DropboxProvider, startDropboxLogin, finishDropboxLog
 import { SyncDoc, PLAN_PATH, empPath, emptyPlan, emptyVaultData, now } from './store.js';
 import * as C from './crypto.js';
 import { esc, $, act, toast, openModal, promptPassword, confirmBox } from './ui.js';
-import { employeesSorted } from './model.js';
+import { employeesSorted, alive, isMeeting, MEETING_ID, MEETING } from './model.js';
 import { getKey, setKey, clearKeys } from './keystore.js';
 import { updateBell, maybeShowOnStart, collect } from './notify.js';
 import { watchFeeds } from './calfeed.js';
@@ -397,7 +397,17 @@ function navItems() {
   return Object.entries(App.views).filter(([, v]) => v.roles.includes(App.cfg.role));
 }
 
+// Mitarbeiterbesprechung einmalig anlegen; geändert oder gelöscht wird sie wie jedes wiederkehrende Event
+function seedMeeting() {
+  const p = App.plan.obj;
+  if (p.recurring && p.recurring[MEETING_ID]) return;
+  if (Object.values(p.recurring || {}).some((r) => alive(r) && isMeeting(r.title))) return; // schon von Hand als Regel angelegt
+  p.recurring = { ...(p.recurring || {}), [MEETING_ID]: { ...MEETING } };
+  App.plan.dirty = true; // enterApp synchronisiert gleich danach
+}
+
 function enterApp() {
+  if (isAdmin()) seedMeeting();
   document.body.classList.add('in-app');
   const saved = LS.get('dp.view');
   const items = navItems();

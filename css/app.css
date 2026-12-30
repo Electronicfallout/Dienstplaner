@@ -423,3 +423,10 @@ table.yearview tr.me th { font-weight: 700; }
 .rc-day.busy::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #c48a10; }
 .overlap { color: var(--warn); margin: 0; }
 .overlap:empty { display: none; }
+
+/* Tag-Dialog: einzelnen Termin eines wiederkehrenden Events verschieben */
+.rec-occ .check { margin: 4px 0 6px; }
+.rec-when { display: flex; flex-wrap: wrap; gap: 10px; }
+.rec-when .field { flex: 1 1 90px; margin-bottom: 6px; }
+.rec-when .field:first-child { flex-basis: 150px; }
+@media (max-width: 480px) { .rec-when .field:first-child { flex-basis: 100%; } }

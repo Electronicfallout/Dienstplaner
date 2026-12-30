@@ -4,7 +4,7 @@ import { App, registerView, empDoc, loadEmployeeVaults } from '../app.js';
 import { esc, safeColor, act, openModal, toast, formData, confirmBox, promptPassword, loadScript, download, pickFile } from '../ui.js';
 import * as K from '../calc.js';
 import * as C from '../crypto.js';
-import { employeesSorted, shiftsSorted, alive, dayTarget, recurringText, shiftColor, SHIFT_COLORS, DEFAULT_OPEN } from '../model.js';
+import { employeesSorted, shiftsSorted, alive, dayTarget, recurringText, timeText, MEETING_ID, shiftColor, SHIFT_COLORS, DEFAULT_OPEN } from '../model.js';
 import { importIcs } from '../ics.js';
 import { APP_VERSION } from '../version.js';
 import { now, COLORS, merge, clone } from '../store.js';
@@ -12,6 +12,12 @@ import { makeInvite, redirectUri } from '../storage.js';
 import { importExcel } from '../import-excel.js';
 import { satSettingsHtml } from '../saturday.js';
 import { feedPath, feedState, writeFeeds } from '../calfeed.js';
+
+// Kommende Termine, die von Hand auf einen anderen Tag gelegt wurden
+function movedText(r) {
+  const l = Object.entries(r.moved || {}).filter(([o, x]) => x.date !== o && x.date >= K.today() && !(r.skip && r.skip[o])).sort();
+  return l.length ? ' · verschoben: ' + l.map(([o, x]) => `${K.fmtDate(o)} → ${K.fmtDate(x.date)}`).join(', ') : '';
+}
 
 function render(main) {
   const plan = App.plan.obj;
@@ -47,7 +53,7 @@ function render(main) {
     <section class="card">
       <div class="card-head"><h2>Events im Shop</h2><div class="btn-row"><button class="btn small" data-act="ics-import">Kalender (.ics) importieren</button><button class="btn small primary" data-act="rec-edit">+ Wiederkehrend</button></div></div>
       <p class="small muted">Einzelne Events trägst du direkt im Plan beim Tag ein. Hier legst du regelmäßige Events an, z. B. jeden Freitag Commander.</p>
-      ${recs.length ? `<ul class="list">${recs.map((r) => `<li><div class="grow"><b>↻ ${esc(r.title)}</b><small>${esc(recurringText(r))}${r.from ? ' · ab ' + K.fmtDate(r.from, true) : ''}${r.to ? ' · bis ' + K.fmtDate(r.to, true) : ''}${r.noPrint ? ' · wird nicht gedruckt' : ''}</small></div><button class="btn small ghost" data-act="rec-edit" data-id="${esc(r.id)}">Bearbeiten</button></li>`).join('')}</ul>` : '<p class="muted">Noch keine wiederkehrenden Events.</p>'}
+      ${recs.length ? `<ul class="list">${recs.map((r) => `<li><div class="grow"><b>↻ ${esc(r.title)}</b><small>${esc(recurringText(r))}${r.start ? ' · ' + esc(timeText(r.start, r.end)) : ''}${r.from ? ' · ab ' + K.fmtDate(r.from, true) : ''}${r.to ? ' · bis ' + K.fmtDate(r.to, true) : ''}${r.noPrint ? ' · wird nicht gedruckt' : ''}${movedText(r)}</small></div><button class="btn small ghost" data-act="rec-edit" data-id="${esc(r.id)}">Bearbeiten</button></li>`).join('')}</ul>` : '<p class="muted">Noch keine wiederkehrenden Events.</p>'}
     </section>
 
     <section class="card">
@@ -386,11 +392,15 @@ act('rec-edit', async ({ id }) => {
       </div>
       <label class="field" data-nth><span>Welcher im Monat</span><select name="nth">${[1, 2, 3, 4, -1].map((n) => `<option value="${n}" ${Number(r0.nth || 1) === n ? 'selected' : ''}>${n === -1 ? 'letzter' : n + '.'}</option>`).join('')}</select></label>
       <div class="row2">
+        <label class="field"><span>Uhrzeit von (optional)</span><input type="time" name="start" value="${esc(r0.start || '')}"></label>
+        <label class="field"><span>Uhrzeit bis (optional)</span><input type="time" name="end" value="${esc(r0.end || '')}"></label>
+      </div>
+      <div class="row2">
         <label class="field"><span>Ab</span><input type="date" name="from" value="${esc(r0.from || '')}"></label>
         <label class="field"><span>Bis (optional)</span><input type="date" name="to" value="${esc(r0.to || '')}"></label>
       </div>
       <label class="check"><input type="checkbox" name="noPrint" ${r0.noPrint ? 'checked' : ''}><span>Beim Drucken ausblenden</span></label>
-      <p class="small muted">Einzelne Termine nimmst du aus, indem du im Plan auf den Tag tippst und das Häkchen beim Event entfernst. Bei „jede 2. Woche“ zählt das Ab-Datum als erster Termin.</p>
+      <p class="small muted">Einen einzelnen Termin verschiebst du, indem du im Plan auf den Tag tippst und beim Event ein anderes Datum wählst. Ohne Häkchen fällt er aus. Das Event zählt nicht als Arbeitszeit. Bei „jede 2. Woche“ zählt das Ab-Datum als erster Termin.</p>
       ${id ? `<hr><button class="btn small danger" data-act="rec-delete" data-id="${esc(id)}">Event löschen</button>` : ''}`,
     buttons: [{ label: 'Abbrechen', value: null }, { label: 'Speichern', kind: 'primary', value: 'ok' }],
     onOpen(root) {
@@ -409,7 +419,7 @@ act('rec-edit', async ({ id }) => {
     p.recurring = p.recurring || {};
     const nid = id || 'r' + C.randomId(6);
     const old = p.recurring[nid] || {};
-    p.recurring[nid] = { ...old, title: r.title.trim(), weekday: Number(r.weekday), every: r.every, nth: Number(r.nth), from: r.from || null, to: r.to || null, noPrint: r.noPrint, skip: old.skip || {}, updatedAt: now() };
+    p.recurring[nid] = { ...old, title: r.title.trim(), weekday: Number(r.weekday), every: r.every, nth: Number(r.nth), from: r.from || null, to: r.to || null, start: r.start || '', end: r.start ? r.end || '' : '', noPrint: r.noPrint, skip: old.skip || {}, updatedAt: now() };
   });
 });
 
@@ -417,7 +427,7 @@ act('rec-delete', async ({ id }) => {
   if (!(await confirmBox('Wiederkehrendes Event löschen?', 'Löschen', true))) return;
   document.querySelectorAll('.modal-wrap').forEach((w) => w.remove());
   document.body.classList.remove('modal-open');
-  App.plan.update((p) => { p.recurring[id] = { deleted: true, updatedAt: now() }; });
+  App.plan.update((p) => { p.recurring[id] = { deleted: true, updatedAt: now(), ...(id === MEETING_ID ? { keep: true } : {}) }; });
 });
 
 act('ics-import', () => importIcs());

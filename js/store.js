@@ -97,13 +97,13 @@ export function stable(o) {
   return JSON.stringify(o);
 }
 
-// Gelöschte Datensätze nach 120 Tagen endgültig entfernen
+// Gelöschte Datensätze nach 120 Tagen endgültig entfernen (außer keep: sonst würde die Besprechung neu angelegt)
 export function compact(obj) {
   const limit = now() - 120 * 86400000;
   for (const k of Object.keys(obj)) {
     const v = obj[k];
     if (v && typeof v === 'object' && !isRecord(v)) {
-      for (const id of Object.keys(v)) if (v[id] && v[id].deleted && v[id].updatedAt < limit) delete v[id];
+      for (const id of Object.keys(v)) if (v[id] && v[id].deleted && !v[id].keep && v[id].updatedAt < limit) delete v[id];
     }
   }
   return obj;
