@@ -9,6 +9,7 @@ import { getKey, setKey, clearKeys } from './keystore.js';
 import { updateBell, maybeShowOnStart, collect } from './notify.js';
 import { watchFeeds } from './calfeed.js';
 import { loadShopEvents } from './shop-events.js';
+import { loadPlanned } from './asana.js';
 
 export const App = {
   cfg: null,
@@ -442,7 +443,11 @@ function enterApp() {
   startPolling();
 }
 
-function refreshShopEvents() { loadShopEvents().then((changed) => { if (changed) onDocChange(); }); }
+function refreshShopEvents() {
+  const done = (changed) => { if (changed) onDocChange(); };
+  loadShopEvents().then(done);
+  if (isAdmin()) loadPlanned().then(done);
+}
 
 export function rerender() {
   const main = $('#main');

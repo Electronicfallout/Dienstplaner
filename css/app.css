@@ -430,3 +430,8 @@ table.yearview tr.me th { font-weight: 700; }
 .rec-when .field { flex: 1 1 90px; margin-bottom: 6px; }
 .rec-when .field:first-child { flex-basis: 150px; }
 @media (max-width: 480px) { .rec-when .field:first-child { flex-basis: 100%; } }
+
+/* Geplante, noch nicht bestätigte Termine (Asana) */
+.planned { display: block; width: fit-content; max-width: 100%; box-sizing: border-box; margin: 3px 0; padding: 0 7px; border: 1.5px dashed #8a94a3; border-radius: 6px; font-size: .85rem; color: var(--muted); }
+.planned b { font-weight: 600; }
+.busy { display: block; width: fit-content; margin: 3px 0; padding: 0 7px; border-radius: 6px; font-size: .78rem; font-weight: 600; color: #a06a00; background: #fff1d6; }

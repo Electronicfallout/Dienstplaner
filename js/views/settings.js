@@ -6,6 +6,7 @@ import * as K from '../calc.js';
 import * as C from '../crypto.js';
 import { employeesSorted, shiftsSorted, alive, dayTarget, recurringText, shopEventsFrom, shopHidden, timeText, MEETING_ID, shiftColor, SHIFT_COLORS, DEFAULT_OPEN, autoPublishMonths } from '../model.js';
 import { importIcs } from '../ics.js';
+import { asanaConnected, asanaError, connectAsana, disconnectAsana, plannedCount } from '../asana.js';
 import { APP_VERSION } from '../version.js';
 import { now, COLORS, merge, clone } from '../store.js';
 import { makeInvite, redirectUri } from '../storage.js';
@@ -54,6 +55,7 @@ function render(main) {
       <div class="card-head"><h2>Events im Shop</h2><div class="btn-row"><button class="btn small" data-act="ics-import">Kalender (.ics) importieren</button><button class="btn small primary" data-act="rec-edit">+ Wiederkehrend</button></div></div>
       <p class="small muted">Einzelne Events trägst du direkt im Plan beim Tag ein. Hier legst du regelmäßige Events an, z. B. jeden Freitag Commander.</p>
       ${shopEventsHtml(plan)}
+      ${asanaHtml(plan)}
       ${recs.length ? `<ul class="list">${recs.map((r) => `<li><div class="grow"><b>↻ ${esc(r.title)}</b><small>${esc(recurringText(r))}${r.start ? ' · ' + esc(timeText(r.start, r.end)) : ''}${r.from ? ' · ab ' + K.fmtDate(r.from, true) : ''}${r.to ? ' · bis ' + K.fmtDate(r.to, true) : ''}${r.noPrint ? ' · wird nicht gedruckt' : ''}${movedText(r)}</small></div><button class="btn small ghost" data-act="rec-edit" data-id="${esc(r.id)}">Bearbeiten</button></li>`).join('')}</ul>` : '<p class="muted">Noch keine wiederkehrenden Events.</p>'}
     </section>
 
@@ -384,6 +386,40 @@ function shopEventsHtml(plan) {
   return `<p class="small muted">Turniere und Sonder-Events (z. B. Prereleases) kommen automatisch von der Homepage. Im Plan beim Tag lassen sie sich einzeln ausblenden.</p>
       ${list.length ? `<details><summary>${list.length} kommende Events von der Homepage</summary><ul class="list">${list.map((e) => `<li><div class="grow"><b>🎲 ${esc(e.title)}</b><small>${K.WOCHENTAGE[K.weekday(e.date)]} ${K.fmtDate(e.date, true)}${e.start ? ' · ' + esc(e.start) : ''}${shopHidden(plan, e.id) ? ' · ausgeblendet' : ''}</small></div></li>`).join('')}</ul></details>` : ''}`;
 }
+
+// ---------- Geplante Termine aus Asana ----------
+
+function asanaHtml(plan) {
+  if (!asanaConnected()) return `<p class="small muted">Geplante, noch nicht bestätigte Termine aus Asana kannst du im Plan blass anzeigen lassen. Nur du als Planer siehst sie. <button class="btn small" data-act="asana-connect">Asana verbinden</button></p>`;
+  return `<p class="small muted">${asanaError ? `⚠ ${esc(asanaError)}. ` : `Asana ist auf diesem Gerät verbunden, ${plannedCount(plan)} geplante Termine. Nur du als Planer siehst sie. `}${asanaError ? '<button class="btn small" data-act="asana-connect">Neu verbinden</button> ' : ''}<button class="btn small ghost" data-act="asana-disconnect">Trennen</button></p>`;
+}
+
+act('asana-connect', async () => {
+  const ok = await openModal({
+    title: 'Asana verbinden',
+    body: `<ol class="small"><li><a href="https://app.asana.com/0/my-apps" target="_blank" rel="noopener noreferrer">Asana-Entwicklerseite öffnen</a> und anmelden.</li>
+      <li>Bei „Persönliche Zugriffstoken“ (Personal access tokens) einen neuen Token erstellen, z. B. mit dem Namen „Dienstplaner“.</li>
+      <li>Den Token kopieren und hier einfügen.</li></ol>
+      <label class="field"><span>Zugangsschlüssel (Token)</span><input type="password" name="token" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <p class="small muted">Der Schlüssel bleibt nur auf diesem Gerät. Er gibt Zugriff auf dein ganzes Asana, füge ihn also nur auf eigenen Geräten ein. In Asana kannst du ihn jederzeit löschen.</p>`,
+    buttons: [{ label: 'Abbrechen', value: null }, { label: 'Verbinden', kind: 'primary', value: 'ok' }],
+    async onAction(v, root) {
+      if (!v) return null;
+      const token = root.querySelector('[name=token]').value.trim();
+      if (!token) { toast('Bitte den Zugangsschlüssel einfügen', 'error'); return false; }
+      try { await connectAsana(token); return true; } catch (e) { toast(e instanceof TypeError ? 'Asana ist nicht erreichbar' : e.message, 'error'); return false; }
+    },
+  });
+  if (!ok) return;
+  toast('Asana verbunden');
+  render(document.getElementById('main'));
+});
+
+act('asana-disconnect', async () => {
+  if (!(await confirmBox('Asana auf diesem Gerät trennen? Geplante Termine werden dann hier nicht mehr angezeigt.', 'Trennen'))) return;
+  disconnectAsana();
+  render(document.getElementById('main'));
+});
 
 // ---------- Wiederkehrende Events ----------
 
