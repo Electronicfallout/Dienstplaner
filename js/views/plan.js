@@ -3,7 +3,7 @@
 import { App, registerView, isAdmin, timesOf } from '../app.js';
 import { esc, safeColor, act, openModal, toast, formData, confirmBox } from '../ui.js';
 import * as K from '../calc.js';
-import { employeesSorted, shiftsSorted, planEntry, resolve, entryKey, sollDay, sollAt, employed, alive, setEntry, isPublished, eventsOn, recurringOn, occurrencesFor, setOccurrence, recurringText, coverageGaps } from '../model.js';
+import { employeesSorted, shiftsSorted, planEntry, resolve, entryKey, sollDay, sollAt, employed, alive, setEntry, isPublished, publishedUntil, autoPublishMonths, eventsOn, recurringOn, occurrencesFor, setOccurrence, recurringText, coverageGaps, addMonths } from '../model.js';
 import { now } from '../store.js';
 import { proposalsHtml } from '../proposals.js';
 import '../saturday.js';
@@ -54,7 +54,7 @@ function render(main) {
   const layout = LS.get('dp.layout') || (window.innerWidth < 760 ? 'list' : 'table');
   const t = K.today();
 
-  const pubUntil = plan.settings.publishedUntil;
+  const pubUntil = publishedUntil(plan);
   const visible = (d) => admin || isPublished(plan, d);
   const draftDays = days.filter((d) => !isPublished(plan, d));
 
@@ -252,13 +252,16 @@ window.addEventListener('afterprint', endPrint);
 
 act('publish', async () => {
   const plan = App.plan.obj;
-  const cur = plan.settings.publishedUntil;
+  const cur = publishedUntil(plan);
+  const autoN = autoPublishMonths(plan.settings);
+  const auto = autoN ? addMonths(K.today(), autoN) : '';
   const sun = K.addDays(App.week, 6);
   const { y, m } = K.parseIso(sun);
   const monthEnd = K.iso(y, m, K.daysInMonth(y, m));
   const r = await openModal({
     title: 'Plan veröffentlichen',
     body: `<p>Bis zu welchem Tag ist der Plan fertig? Alles bis dahin sehen die Mitarbeiter. Ändert sich danach etwas, steht es in der Änderungsliste und die betroffene Person bekommt einen Hinweis.</p>
+      ${autoN ? `<p class="small muted">Automatisch veröffentlicht sind immer die nächsten ${autoN} Monate, heute also bis ${K.fmtDate(auto, true)}. Ein Datum brauchst du nur, wenn der Plan weiter reichen soll. Ändern: Einstellungen → Regeln.</p>` : ''}
       <div class="seg">
         <label><input type="radio" name="opt" value="${sun}" checked><span>bis ${K.fmtDate(sun, true)} (diese Woche)</span></label>
         <label><input type="radio" name="opt" value="${monthEnd}"><span>bis ${K.fmtDate(monthEnd, true)} (Monatsende)</span></label>
@@ -280,9 +283,11 @@ act('publish', async () => {
     },
   });
   if (!r) return;
-  if (cur && r < cur && !(await confirmBox(`Der Plan war schon bis ${K.fmtDate(cur, true)} veröffentlicht. Wirklich auf ${K.fmtDate(r, true)} zurücknehmen?`, 'Zurücknehmen'))) return;
+  if (auto && r <= auto && cur === auto) { toast(`Der Plan ist schon automatisch bis ${K.fmtDate(auto, true)} veröffentlicht`); return; }
+  const next = r > auto ? r : auto;
+  if (cur && next < cur && !(await confirmBox(`Der Plan war schon bis ${K.fmtDate(cur, true)} veröffentlicht. Wirklich auf ${K.fmtDate(next, true)} zurücknehmen?`, 'Zurücknehmen'))) return;
   App.plan.update((p) => { p.settings = { ...p.settings, publishedUntil: r, publishedAt: now(), updatedAt: now() }; });
-  toast(`Veröffentlicht bis ${K.fmtDate(r, true)}`);
+  toast(`Veröffentlicht bis ${K.fmtDate(publishedUntil(App.plan.obj), true)}`);
 });
 
 act('copy-week', async () => {

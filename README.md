@@ -7,6 +7,7 @@ Dienstplan, Urlaubsplanung und Zeiterfassung für ein kleines Team. Läuft im Br
 ## Was die App kann
 
 - **Dienstplan** als Wochen- und Monatsansicht. Schichten antippen statt Zeiten tippen, Stunden werden automatisch berechnet.
+- **Automatisch veröffentlicht:** Die Mitarbeiter sehen den Plan immer 3 Monate voraus (Einstellungen → Regeln, 0 = aus). Mit „Veröffentlichen“ lässt er sich auch weiter freigeben. Das gilt, sobald der Plan einmal von Hand veröffentlicht wurde; davor ist alles sichtbar.
 - **Pausenregel:** Dauert ein Dienst länger als 6 Stunden, werden 30 Minuten Pause abgezogen (einstellbar).
 - **Fixer Wochenplan** pro Person, österreichische Feiertage automatisch, Events im Shop und Anmerkungen pro Tag. Wiederkehrende Events (z. B. die Mitarbeiterbesprechung jeden 1. Dienstag im Monat, 18:00) lassen sich im Plan einzeln verschieben.
 - **Urlaub:** Anspruch (5 Wochen × Wochenstunden, Teilzeit automatisch anteilig), genommen, geplant, Rest. Mitarbeiter stellen Anträge, der Planer genehmigt, und der Urlaub steht dann im Plan. Anträge gehen auch rückwirkend (z. B. Notfall). Jahresübersicht „Wer ist wann weg?“.
@@ -54,7 +55,7 @@ Weitere Planer-PCs: dort genauso **Ich plane** mit demselben App key und derselb
 
 ### 4. Kalender-Abo (optional, zum Testen)
 
-Unter *Einstellungen → Mitarbeiter → Bearbeiten* das Häkchen **Kalender-Abo** setzen. Die App schreibt dann die veröffentlichten Dienste dieser Person (31 Tage zurück bis „veröffentlicht bis“, sonst 120 Tage voraus) als `kalender/dienste-<name>-<kürzel>.ics` in den Dropbox-App-Ordner, nach jeder Planänderung neu.
+Unter *Einstellungen → Mitarbeiter → Bearbeiten* das Häkchen **Kalender-Abo** setzen. Die App schreibt dann die veröffentlichten Dienste dieser Person (31 Tage zurück bis zum letzten veröffentlichten Tag, sonst 120 Tage voraus) als `kalender/dienste-<name>-<kürzel>.ics` in den Dropbox-App-Ordner, nach jeder Planänderung neu.
 
 1. In der Dropbox die Datei öffnen → **Teilen** → **Link kopieren**. Am Ende des Links `dl=0` durch `dl=1` ersetzen.
 2. Google Kalender am PC öffnen → links bei **Weitere Kalender** auf **+** → **Per URL** → Link einfügen → **Kalender hinzufügen**.

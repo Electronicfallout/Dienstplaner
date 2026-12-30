@@ -5,7 +5,7 @@
 
 import * as K from './calc.js';
 import { LS } from './storage.js';
-import { alive, planEntry, resolve, eventsOn, isPublished } from './model.js';
+import { alive, planEntry, resolve, eventsOn, isPublished, publishedUntil } from './model.js';
 
 const PAST_DAYS = 31;      // so weit zurück bleiben Dienste im Kalender
 const AHEAD_DAYS = 120;    // so weit voraus, wenn nichts "veröffentlicht bis" eingestellt ist
@@ -97,7 +97,7 @@ export function buildIcs(plan, empId, today = K.today()) {
   const emp = plan.employees[empId];
   const s = plan.settings;
   const from = K.addDays(today, -PAST_DAYS);
-  const to = s.publishedUntil || K.addDays(today, AHEAD_DAYS);
+  const to = publishedUntil(plan, today) || K.addDays(today, AHEAD_DAYS);
   const firma = s.firma || 'Dienstplan';
   const lines = [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Dienstplaner//Kalender-Abo//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
