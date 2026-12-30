@@ -4,7 +4,7 @@
 import { App, isAdmin, timesOf, empDoc } from './app.js';
 import { esc, act, openModal } from './ui.js';
 import * as K from './calc.js';
-import { employeesSorted, planEntry, resolve, alive, isPublished, employed } from './model.js';
+import { employeesSorted, planEntry, resolve, alive, isPublished, publishedUntil, employed } from './model.js';
 import { LS } from './storage.js';
 import { proposalNotices } from './proposals.js';
 
@@ -77,7 +77,7 @@ export function collect() {
       news.push({ at: c.at, icon: '🔄', text: `Dein Dienst am ${K.WOCHENTAGE[K.weekday(c.date)]} ${K.fmtDate(c.date)} wurde geändert`, sub: `${c.from} → ${c.to}`, view: 'plan', date: c.date });
     }
     if (plan.settings.publishedAt && plan.settings.publishedUntil) {
-      news.push({ at: plan.settings.publishedAt, icon: '📅', text: `Dienstplan veröffentlicht bis ${K.fmtDate(plan.settings.publishedUntil, true)}`, view: 'plan' });
+      news.push({ at: plan.settings.publishedAt, icon: '📅', text: `Dienstplan veröffentlicht bis ${K.fmtDate(publishedUntil(plan), true)}`, view: 'plan' });
     }
     const m = missingTimes(me);
     if (m && m.days.length) todo.push({ icon: '⏱️', text: `Bitte trag deine Stunden für KW ${m.week} ein`, sub: m.days.map((d) => `${K.WOCHENTAGE[K.weekday(d)]} ${K.fmtDate(d)}`).join(', '), view: 'times' });

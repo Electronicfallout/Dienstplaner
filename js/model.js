@@ -390,8 +390,27 @@ export { durationMin };
 
 // ---------- Veröffentlichung und Änderungsprotokoll ----------
 
-export function isPublished(plan, date) {
+// Der Plan ist automatisch so viele Monate ab heute veröffentlicht (settings.autoPublishMonths, 0 = nur von Hand)
+export const AUTO_PUBLISH_MONTHS = 3;
+
+export function autoPublishMonths(settings) {
+  const n = Number(settings.autoPublishMonths ?? AUTO_PUBLISH_MONTHS);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+// Letzter sichtbarer Tag für die Mitarbeiter: von Hand gesetztes Datum oder automatischer Zeitraum, je nachdem, was später ist.
+// Wird bei jedem Aufruf berechnet und läuft so mit, auch wenn der Planer die App nicht öffnet.
+// null = noch nie veröffentlicht, dann ist (wie bisher) alles sichtbar.
+export function publishedUntil(plan, at = today()) {
   const pu = plan.settings.publishedUntil;
+  if (!pu) return null;
+  const n = autoPublishMonths(plan.settings);
+  const auto = n ? addMonths(at, n) : '';
+  return auto > pu ? auto : pu;
+}
+
+export function isPublished(plan, date) {
+  const pu = publishedUntil(plan);
   return !pu || date <= pu;
 }
 
@@ -410,7 +429,7 @@ export function setEntry(plan, date, empId, rec, t) {
   const before = entryText(plan, date, empId);
   plan.entries[k] = rec ? { ...rec, updatedAt: t } : { deleted: true, updatedAt: t };
   const after = entryText(plan, date, empId);
-  const pu = plan.settings.publishedUntil;
+  const pu = publishedUntil(plan);
   if (pu && date <= pu && before !== after) {
     plan.changes = plan.changes || {};
     // mehrere Änderungen am selben Tag/Person innerhalb kurzer Zeit zusammenfassen
