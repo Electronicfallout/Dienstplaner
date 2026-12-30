@@ -1,0 +1,33 @@
+name: Shop-Events von der Homepage
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+  pull_request: # nur Probelauf, schreibt nichts
+    paths: ['scripts/shop-events.mjs', '.github/workflows/shop-events.yml']
+
+permissions:
+  contents: read
+
+concurrency: shop-events-${{ github.ref }}
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/shop-events.mjs
+      - name: Änderungen speichern
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          git add events.json
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Shop-Events von der Homepage aktualisiert'
+          git pull --rebase
+          git push
