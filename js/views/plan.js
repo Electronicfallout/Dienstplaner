@@ -3,7 +3,7 @@
 import { App, registerView, isAdmin, timesOf } from '../app.js';
 import { esc, safeColor, act, openModal, toast, formData, confirmBox } from '../ui.js';
 import * as K from '../calc.js';
-import { employeesSorted, shiftsSorted, planEntry, resolve, entryKey, sollDay, sollAt, employed, alive, setEntry, isPublished, publishedUntil, autoPublishMonths, eventsOn, recurringOn, occurrencesFor, setOccurrence, recurringText, coverageGaps, addMonths } from '../model.js';
+import { employeesSorted, shiftsSorted, planEntry, resolve, entryKey, sollDay, sollAt, employed, alive, setEntry, isPublished, publishedUntil, autoPublishMonths, eventsOn, shopEventsOn, occurrencesFor, setOccurrence, recurringText, coverageGaps, addMonths } from '../model.js';
 import { now } from '../store.js';
 import { proposalsHtml } from '../proposals.js';
 import '../saturday.js';
@@ -33,7 +33,7 @@ function weekDays(mon, plan, emps) {
     if (i === 6) {
       const any = emps.some((e) => { const pe = planEntry(plan, d, e.id); return pe && pe.source === 'plan' && !(pe.kind === 'status' && pe.status === 'Frei'); });
       const day = plan.days[d];
-      if (!any && !(alive(day) && (day.event || day.note)) && !recurringOn(plan, d).length) continue;
+      if (!any && !(alive(day) && day.note) && !eventsOn(plan, d).length) continue;
     }
     out.push(d);
   }
@@ -250,25 +250,34 @@ window.addEventListener('afterprint', endPrint);
 
 // ---------- Veröffentlichen ----------
 
-act('publish', async () => {
+// Aus der Wochenansicht ist „diese Woche“ vorausgewählt, aus der Monatsansicht (scope "month") das Ende des angezeigten Monats.
+act('publish', async ({ scope }) => {
   const plan = App.plan.obj;
   const cur = publishedUntil(plan);
   const autoN = autoPublishMonths(plan.settings);
   const auto = autoN ? addMonths(K.today(), autoN) : '';
+  const month = scope === 'month';
   const sun = K.addDays(App.week, 6);
-  const { y, m } = K.parseIso(sun);
+  const { y, m } = month ? App.month : K.parseIso(sun);
   const monthEnd = K.iso(y, m, K.daysInMonth(y, m));
+  const preset = month ? monthEnd : sun;
+  // Besetzungslücken: im Monat nur ab heute und höchstens MAX_GAPS Tage, sonst wird der Hinweis zu lang
+  const MAX_GAPS = 6;
+  const gapDays = (month ? K.monthDays(y, m).filter((d) => d >= K.today()) : [0, 1, 2, 3, 4, 5].map((i) => K.addDays(App.week, i)))
+    .filter((d) => coverageGaps(plan, d).length);
+  const gapText = gapDays.slice(0, MAX_GAPS).map((d) => `${K.WOCHENTAGE[K.weekday(d)]}${month ? ' ' + K.fmtDate(d) : ''} fehlt ${coverageGaps(plan, d).join(', ')}`).join(' · ')
+    + (gapDays.length > MAX_GAPS ? ` · und ${gapDays.length - MAX_GAPS} weitere` : '');
   const r = await openModal({
     title: 'Plan veröffentlichen',
     body: `<p>Bis zu welchem Tag ist der Plan fertig? Alles bis dahin sehen die Mitarbeiter. Ändert sich danach etwas, steht es in der Änderungsliste und die betroffene Person bekommt einen Hinweis.</p>
       ${autoN ? `<p class="small muted">Automatisch veröffentlicht sind immer die nächsten ${autoN} Monate, heute also bis ${K.fmtDate(auto, true)}. Ein Datum brauchst du nur, wenn der Plan weiter reichen soll. Ändern: Einstellungen → Regeln.</p>` : ''}
       <div class="seg">
-        <label><input type="radio" name="opt" value="${sun}" checked><span>bis ${K.fmtDate(sun, true)} (diese Woche)</span></label>
-        <label><input type="radio" name="opt" value="${monthEnd}"><span>bis ${K.fmtDate(monthEnd, true)} (Monatsende)</span></label>
+        ${month ? '' : `<label><input type="radio" name="opt" value="${sun}" checked><span>bis ${K.fmtDate(sun, true)} (diese Woche)</span></label>`}
+        <label><input type="radio" name="opt" value="${monthEnd}" ${month ? 'checked' : ''}><span>bis ${K.fmtDate(monthEnd, true)} (${month ? `Ende ${K.MONATE[m - 1]}` : 'Monatsende'})</span></label>
         <label><input type="radio" name="opt" value="custom"><span>anderes Datum</span></label>
       </div>
-      <label class="field"><span>Datum</span><input type="date" name="date" value="${sun}"></label>
-      ${(() => { const g = [0, 1, 2, 3, 4, 5].map((i) => K.addDays(App.week, i)).filter((d) => coverageGaps(plan, d).length); return g.length ? `<p class="notice warn">⚠ Diese Woche ist nicht jeden Tag voll besetzt: ${g.map((d) => `${K.WOCHENTAGE[K.weekday(d)]} fehlt ${coverageGaps(plan, d).join(', ')}`).join(' · ')}</p>` : ''; })()}
+      <label class="field"><span>Datum</span><input type="date" name="date" value="${preset}"></label>
+      ${gapDays.length ? `<p class="notice warn">⚠ ${month ? 'Dieser Monat' : 'Diese Woche'} ist nicht jeden Tag voll besetzt: ${gapText}</p>` : ''}
       ${cur ? `<p class="small muted">Bisher veröffentlicht bis ${K.fmtDate(cur, true)}.</p>` : ''}`,
     buttons: [{ label: 'Abbrechen', value: null }, { label: 'Veröffentlichen', kind: 'primary', value: 'ok' }],
     onOpen(root) {
@@ -474,10 +483,12 @@ act('edit-day', async ({ d }) => {
   const holName = K.holidayName(d, plan.settings) || '';
   // wiederkehrende Events, die an diesem Wochentag laufen könnten (auch wenn ausgenommen oder von hier verschoben)
   const recAll = occurrencesFor(plan, d);
+  const shop = shopEventsOn(plan, d).filter((e) => !e.dup);
   await openModal({
     title: `${K.WOCHENTAGE_LANG[K.weekday(d)]}, ${K.fmtDate(d, true)}`,
     body: `
       <label class="field"><span>Event im Shop</span><input name="event" value="${esc(day.event || '')}" maxlength="80" placeholder="z. B. MTG Prerelease"></label>
+      ${shop.length ? `<div class="field"><span>Von der Homepage (automatisch)</span>${shop.map((e, i) => `<label class="check"><input type="checkbox" name="shop_${i}" ${e.hidden ? '' : 'checked'}><span>${esc(e.title)}${e.start ? ` <small class="muted">(${esc(e.start)})</small>` : ''}</span></label>`).join('')}</div>` : ''}
       ${recAll.length ? `<div class="field"><span>Wiederkehrende Events an diesem Tag</span>${recAll.map((r, i) => `<div class="rec-occ"><label class="check"><input type="checkbox" name="rec_${i}" ${r.skipped ? '' : 'checked'}><span>${esc(r.title)} <small class="muted">(${esc(recurringText(r))})</small></span></label>
         ${r.date !== r.orig ? `<p class="small muted">Verschoben von ${K.fmtDate(r.orig, true)} auf ${K.fmtDate(r.date, true)}.</p>` : ''}
         <div class="rec-when"><label class="field"><span>Verschieben auf</span><input type="date" name="recd_${i}" value="${esc(r.date)}"></label>
@@ -495,6 +506,10 @@ act('edit-day', async ({ d }) => {
       const t = now();
       App.plan.update((p) => {
         p.days[d] = { event: f.event.trim(), note: f.note.trim(), updatedAt: t };
+        shop.forEach((e, i) => {
+          const hidden = !f['shop_' + i];
+          if (hidden !== e.hidden) p.shopHide = { ...(p.shopHide || {}), [e.id]: { hidden, updatedAt: t } };
+        });
         recAll.forEach((r, i) => {
           const x = { on: !!f['rec_' + i], date: f['recd_' + i] || r.orig, start: f['recs_' + i] || undefined, end: f['rece_' + i] || undefined };
           if (x.on === !r.skipped && x.date === r.date && (!r.start || (x.start === r.start && x.end === r.end))) return;

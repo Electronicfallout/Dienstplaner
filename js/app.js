@@ -8,6 +8,7 @@ import { employeesSorted, alive, isMeeting, MEETING_ID, MEETING } from './model.
 import { getKey, setKey, clearKeys } from './keystore.js';
 import { updateBell, maybeShowOnStart, collect } from './notify.js';
 import { watchFeeds } from './calfeed.js';
+import { loadShopEvents } from './shop-events.js';
 
 export const App = {
   cfg: null,
@@ -437,8 +438,11 @@ function enterApp() {
     maybeShowOnStart();
     if (isAdmin()) { const c = collect(); if (c.count) toast(`${c.count} Hinweis${c.count > 1 ? 'e' : ''}: oben auf die Glocke tippen`); }
   });
+  refreshShopEvents();
   startPolling();
 }
+
+function refreshShopEvents() { loadShopEvents().then((changed) => { if (changed) onDocChange(); }); }
 
 export function rerender() {
   const main = $('#main');
@@ -498,7 +502,7 @@ function startPolling() {
   document.addEventListener('visibilitychange', () => {
     // App wird verlassen: ungespeicherte Änderungen sofort übertragen
     if (document.visibilityState === 'hidden') allDocs().forEach((d) => { if (d.dirty) d.sync(); });
-    if (document.visibilityState === 'visible') { allDocs().forEach((d) => d.sync()); if (isAdmin()) loadEmployeeVaults(); }
+    if (document.visibilityState === 'visible') { allDocs().forEach((d) => d.sync()); refreshShopEvents(); if (isAdmin()) loadEmployeeVaults(); }
   });
   window.addEventListener('online', () => allDocs().forEach((d) => d.sync()));
 }

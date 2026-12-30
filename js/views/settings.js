@@ -4,7 +4,7 @@ import { App, registerView, empDoc, loadEmployeeVaults } from '../app.js';
 import { esc, safeColor, act, openModal, toast, formData, confirmBox, promptPassword, loadScript, download, pickFile } from '../ui.js';
 import * as K from '../calc.js';
 import * as C from '../crypto.js';
-import { employeesSorted, shiftsSorted, alive, dayTarget, recurringText, timeText, MEETING_ID, shiftColor, SHIFT_COLORS, DEFAULT_OPEN, autoPublishMonths } from '../model.js';
+import { employeesSorted, shiftsSorted, alive, dayTarget, recurringText, shopEventsFrom, shopHidden, timeText, MEETING_ID, shiftColor, SHIFT_COLORS, DEFAULT_OPEN, autoPublishMonths } from '../model.js';
 import { importIcs } from '../ics.js';
 import { APP_VERSION } from '../version.js';
 import { now, COLORS, merge, clone } from '../store.js';
@@ -53,6 +53,7 @@ function render(main) {
     <section class="card">
       <div class="card-head"><h2>Events im Shop</h2><div class="btn-row"><button class="btn small" data-act="ics-import">Kalender (.ics) importieren</button><button class="btn small primary" data-act="rec-edit">+ Wiederkehrend</button></div></div>
       <p class="small muted">Einzelne Events trägst du direkt im Plan beim Tag ein. Hier legst du regelmäßige Events an, z. B. jeden Freitag Commander.</p>
+      ${shopEventsHtml(plan)}
       ${recs.length ? `<ul class="list">${recs.map((r) => `<li><div class="grow"><b>↻ ${esc(r.title)}</b><small>${esc(recurringText(r))}${r.start ? ' · ' + esc(timeText(r.start, r.end)) : ''}${r.from ? ' · ab ' + K.fmtDate(r.from, true) : ''}${r.to ? ' · bis ' + K.fmtDate(r.to, true) : ''}${r.noPrint ? ' · wird nicht gedruckt' : ''}${movedText(r)}</small></div><button class="btn small ghost" data-act="rec-edit" data-id="${esc(r.id)}">Bearbeiten</button></li>`).join('')}</ul>` : '<p class="muted">Noch keine wiederkehrenden Events.</p>'}
     </section>
 
@@ -375,6 +376,14 @@ act('restore', async () => {
 });
 
 act('import-xlsx', () => importExcel());
+
+// ---------- Events von der Homepage ----------
+
+function shopEventsHtml(plan) {
+  const list = shopEventsFrom(K.today());
+  return `<p class="small muted">Turniere und Sonder-Events (z. B. Prereleases) kommen automatisch von der Homepage. Im Plan beim Tag lassen sie sich einzeln ausblenden.</p>
+      ${list.length ? `<details><summary>${list.length} kommende Events von der Homepage</summary><ul class="list">${list.map((e) => `<li><div class="grow"><b>🎲 ${esc(e.title)}</b><small>${K.WOCHENTAGE[K.weekday(e.date)]} ${K.fmtDate(e.date, true)}${e.start ? ' · ' + esc(e.start) : ''}${shopHidden(plan, e.id) ? ' · ausgeblendet' : ''}</small></div></li>`).join('')}</ul></details>` : ''}`;
+}
 
 // ---------- Wiederkehrende Events ----------
 
