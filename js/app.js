@@ -4,7 +4,7 @@ import { LS, LocalProvider, DropboxProvider, startDropboxLogin, finishDropboxLog
 import { SyncDoc, PLAN_PATH, empPath, emptyPlan, emptyVaultData, now } from './store.js';
 import * as C from './crypto.js';
 import { esc, $, act, toast, openModal, promptPassword, confirmBox } from './ui.js';
-import { employeesSorted, MEETING_ID, MEETING } from './model.js';
+import { employeesSorted, alive, isMeeting, MEETING_ID, MEETING } from './model.js';
 import { getKey, setKey, clearKeys } from './keystore.js';
 import { updateBell, maybeShowOnStart, collect } from './notify.js';
 import { watchFeeds } from './calfeed.js';
@@ -401,6 +401,7 @@ function navItems() {
 function seedMeeting() {
   const p = App.plan.obj;
   if (p.recurring && p.recurring[MEETING_ID]) return;
+  if (Object.values(p.recurring || {}).some((r) => alive(r) && isMeeting(r.title))) return; // schon von Hand als Regel angelegt
   p.recurring = { ...(p.recurring || {}), [MEETING_ID]: { ...MEETING } };
   App.plan.dirty = true; // enterApp synchronisiert gleich danach
 }

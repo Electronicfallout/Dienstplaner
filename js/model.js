@@ -489,6 +489,8 @@ export function setOccurrence(plan, id, orig, { on, date, start, end }, t) {
 export const MEETING_ID = 'besprechung';
 export const MEETING = { title: 'Mitarbeiterbesprechung', weekday: 1, every: 'month', nth: 1, start: '18:00', end: '19:00', from: '2027-01-01', to: null, noPrint: false, skip: {}, moved: {}, updatedAt: 1 };
 
+export const isMeeting = (title) => /besprechung/i.test(title || '');
+
 export function timeText(start, end) { return start ? (end ? `${start}–${end}` : start) : ''; }
 
 export function recurringText(r) {
@@ -503,7 +505,10 @@ export function eventsOn(plan, date) {
   const out = [];
   const day = plan.days[date];
   if (alive(day) && day.event) out.push({ title: day.event, recurring: false, noPrint: false });
-  for (const r of recurringOn(plan, date)) out.push({ title: [r.title, timeText(r.start, r.end)].filter(Boolean).join(' '), recurring: true, noPrint: !!r.noPrint, id: r.id });
+  for (const r of recurringOn(plan, date)) {
+    if (r.id === MEETING_ID && out.length && isMeeting(out[0].title)) continue; // von Hand eingetragen: nicht doppelt zeigen
+    out.push({ title: [r.title, timeText(r.start, r.end)].filter(Boolean).join(' '), recurring: true, noPrint: !!r.noPrint, id: r.id });
+  }
   return out;
 }
 
