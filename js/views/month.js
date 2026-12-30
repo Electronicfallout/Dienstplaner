@@ -3,6 +3,7 @@
 import { App, registerView, isAdmin, timesOf } from '../app.js';
 import { esc, safeColor, act, loadScript, toast } from '../ui.js';
 import * as K from '../calc.js';
+import { plannedHtml } from '../asana.js';
 import { employeesSorted, planEntry, resolve, employed, monthStats, alive, isPublished, eventsOn, coverageGaps } from '../model.js';
 import { cellHtml, editEntry, diffBadge, myCellAct } from './plan.js';
 import { LS } from '../storage.js';
@@ -79,7 +80,7 @@ function render(main) {
             const mine = admin ? '' : myCellAct(plan, d, e, meId);
             return `<td class="${e.id === meId ? 'me' : ''} ${admin || mine ? 'clickable' : ''}" ${admin ? `data-act="edit-entry-m" data-d="${d}" data-e="${esc(e.id)}"` : mine}>${cellHtml(resolve(plan, pe, e, d), pe, { compact: true })}</td>`;
           }).join('')}
-          <td class="ev ${admin ? 'clickable' : ''}" ${admin ? `data-act="edit-day" data-d="${d}"` : ''}>${[hol && esc(hol), ...eventsOn(plan, d).map((e) => `<span class="${e.noPrint ? 'noprint' : ''}">${e.recurring ? '↻' : '🎲'} ${esc(e.title)}</span>`)].filter(Boolean).join(' · ')}</td>
+          <td class="ev ${admin ? 'clickable' : ''}" ${admin ? `data-act="edit-day" data-d="${d}"` : ''}>${[hol && esc(hol), ...eventsOn(plan, d).map((e) => `<span class="${e.noPrint ? 'noprint' : ''}">${e.recurring ? '↻' : '🎲'} ${esc(e.title)}</span>`)].filter(Boolean).join(' · ')}${admin ? plannedHtml(plan, d) : ''}</td>
           <td class="ev ${admin ? 'clickable' : ''}" ${admin ? `data-act="edit-day" data-d="${d}"` : ''}>${day.note ? esc(day.note) : ''}</td>
         </tr>`;
       }).join('')}</tbody>

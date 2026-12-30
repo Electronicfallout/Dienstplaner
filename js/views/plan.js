@@ -3,6 +3,7 @@
 import { App, registerView, isAdmin, timesOf } from '../app.js';
 import { esc, safeColor, act, openModal, toast, formData, confirmBox } from '../ui.js';
 import * as K from '../calc.js';
+import { plannedHtml, plannedOn } from '../asana.js';
 import { employeesSorted, shiftsSorted, planEntry, resolve, entryKey, sollDay, sollAt, employed, alive, setEntry, isPublished, publishedUntil, autoPublishMonths, eventsOn, shopEventsOn, occurrencesFor, setOccurrence, recurringText, coverageGaps, addMonths } from '../model.js';
 import { now } from '../store.js';
 import { proposalsHtml } from '../proposals.js';
@@ -33,7 +34,7 @@ function weekDays(mon, plan, emps) {
     if (i === 6) {
       const any = emps.some((e) => { const pe = planEntry(plan, d, e.id); return pe && pe.source === 'plan' && !(pe.kind === 'status' && pe.status === 'Frei'); });
       const day = plan.days[d];
-      if (!any && !(alive(day) && day.note) && !eventsOn(plan, d).length) continue;
+      if (!any && !(alive(day) && day.note) && !eventsOn(plan, d).length && !(App.cfg.role === 'admin' && plannedOn(plan, d).length)) continue;
     }
     out.push(d);
   }
@@ -89,7 +90,7 @@ function render(main) {
 
   const gapHtml = (d) => { const g = coverageGaps(plan, d); return g.length ? `<span class="gap">⚠ fehlt: ${g.join(', ')}</span>` : ''; };
   const dayInfo = (d) => (alive(plan.days[d]) ? plan.days[d] : {});
-  const evHtml = (d) => eventsOn(plan, d).map((e) => `<span class="event ${e.recurring ? 'rec' : ''} ${e.noPrint ? 'noprint' : ''}">${e.recurring ? '↻' : '🎲'} ${esc(e.title)}</span>`).join('');
+  const evHtml = (d) => eventsOn(plan, d).map((e) => `<span class="event ${e.recurring ? 'rec' : ''} ${e.noPrint ? 'noprint' : ''}">${e.recurring ? '↻' : '🎲'} ${esc(e.title)}</span>`).join('') + (admin ? plannedHtml(plan, d) : '');
   const dayHead = (d, withEvents) => {
     const hol = K.holidayName(d, plan.settings);
     const ev = dayInfo(d);
@@ -100,7 +101,7 @@ function render(main) {
       ${admin ? gapHtml(d) : ''}
       ${withEvents ? evHtml(d) : ''}
       ${withEvents && ev.note ? `<span class="daynote">📝 ${esc(ev.note)}</span>` : ''}
-      ${withEvents && admin && !eventsOn(plan, d).length && !ev.note ? '<span class="add-hint">+ Event / Anmerkung</span>' : ''}
+      ${withEvents && admin && !evHtml(d) && !ev.note ? '<span class="add-hint">+ Event / Anmerkung</span>' : ''}
     </div>`;
   };
 
