@@ -3,7 +3,7 @@
 import { App, registerView, isAdmin, timesOf } from '../app.js';
 import { esc, safeColor, act, openModal, toast, formData, confirmBox } from '../ui.js';
 import * as K from '../calc.js';
-import { employeesSorted, shiftsSorted, planEntry, resolve, entryKey, sollDay, sollAt, employed, alive, setEntry, isPublished, eventsOn, recurringOn, recurringText, coverageGaps } from '../model.js';
+import { employeesSorted, shiftsSorted, planEntry, resolve, entryKey, sollDay, sollAt, employed, alive, setEntry, isPublished, eventsOn, recurringOn, occurrencesFor, setOccurrence, recurringText, coverageGaps } from '../model.js';
 import { now } from '../store.js';
 import { proposalsHtml } from '../proposals.js';
 import '../saturday.js';
@@ -467,15 +467,16 @@ act('edit-day', async ({ d }) => {
   const autoHol = K.holidaysAT(K.parseIso(d).y)[d] || '';
   const own = plan.settings.holidays ? plan.settings.holidays[d] : undefined;
   const holName = K.holidayName(d, plan.settings) || '';
-  // wiederkehrende Events, die an diesem Wochentag laufen könnten (auch wenn hier ausgenommen)
-  const recAll = Object.entries(plan.recurring || {}).filter(([, r]) => alive(r) && Number(r.weekday) === K.weekday(d))
-    .map(([id, r]) => ({ id, ...r, on: recurringOn(plan, d).some((x) => x.id === id), skipped: !!(r.skip && r.skip[d]) }))
-    .filter((r) => r.on || r.skipped);
+  // wiederkehrende Events, die an diesem Wochentag laufen könnten (auch wenn ausgenommen oder von hier verschoben)
+  const recAll = occurrencesFor(plan, d);
   await openModal({
     title: `${K.WOCHENTAGE_LANG[K.weekday(d)]}, ${K.fmtDate(d, true)}`,
     body: `
       <label class="field"><span>Event im Shop</span><input name="event" value="${esc(day.event || '')}" maxlength="80" placeholder="z. B. MTG Prerelease"></label>
-      ${recAll.length ? `<div class="field"><span>Wiederkehrende Events an diesem Tag</span>${recAll.map((r) => `<label class="check"><input type="checkbox" name="rec_${esc(r.id)}" ${r.on ? 'checked' : ''}><span>${esc(r.title)} <small class="muted">(${esc(recurringText(r))})</small></span></label>`).join('')}</div>` : ''}
+      ${recAll.length ? `<div class="field"><span>Wiederkehrende Events an diesem Tag</span>${recAll.map((r, i) => `<div class="rec-occ"><label class="check"><input type="checkbox" name="rec_${i}" ${r.skipped ? '' : 'checked'}><span>${esc(r.title)} <small class="muted">(${esc(recurringText(r))})</small></span></label>
+        ${r.date !== r.orig ? `<p class="small muted">Verschoben von ${K.fmtDate(r.orig, true)} auf ${K.fmtDate(r.date, true)}.</p>` : ''}
+        <div class="rec-when"><label class="field"><span>Verschieben auf</span><input type="date" name="recd_${i}" value="${esc(r.date)}"></label>
+        ${r.start ? `<label class="field"><span>Von</span><input type="time" name="recs_${i}" value="${esc(r.start)}"></label><label class="field"><span>Bis</span><input type="time" name="rece_${i}" value="${esc(r.end)}"></label>` : ''}</div></div>`).join('')}</div>` : ''}
       <label class="field"><span>Anmerkung</span><input name="note" value="${esc(day.note || '')}" maxlength="120" placeholder="z. B. Mitarbeiterbesprechung"></label>
       <label class="check"><input type="checkbox" name="hol" ${holName ? 'checked' : ''}><span>Feiertag (Shop zu, kein Soll)</span></label>
       <label class="field"><span>Name des Feiertags</span><input name="holName" value="${esc(holName || autoHol)}" maxlength="40"></label>`,
@@ -489,13 +490,12 @@ act('edit-day', async ({ d }) => {
       const t = now();
       App.plan.update((p) => {
         p.days[d] = { event: f.event.trim(), note: f.note.trim(), updatedAt: t };
-        for (const r of recAll) {
-          const want = !!f['rec_' + r.id];
-          if (want === r.on) continue;
-          const skip = { ...(p.recurring[r.id].skip || {}) };
-          if (want) delete skip[d]; else skip[d] = true;
-          p.recurring[r.id] = { ...p.recurring[r.id], skip, updatedAt: t };
-        }
+        recAll.forEach((r, i) => {
+          const x = { on: !!f['rec_' + i], date: f['recd_' + i] || r.orig, start: f['recs_' + i] || undefined, end: f['rece_' + i] || undefined };
+          if (x.on === !r.skipped && x.date === r.date && (!r.start || (x.start === r.start && x.end === r.end))) return;
+          setOccurrence(p, r.id, r.orig, x, t);
+          if (x.on && x.date !== r.date) toast(`${r.title} auf ${K.WOCHENTAGE[K.weekday(x.date)]} ${K.fmtDate(x.date, true)} verschoben`);
+        });
         const hol = { ...(p.settings.holidays || {}) };
         if (f.hol) {
           const name = f.holName.trim() || autoHol || 'Feiertag';

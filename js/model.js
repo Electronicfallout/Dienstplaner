@@ -422,16 +422,16 @@ export function setEntry(plan, date, empId, rec, t) {
 }
 
 // ---------- Wiederkehrende Events ----------
-// plan.recurring[id] = { title, weekday 0–6, every: 'week'|'2weeks'|'month', nth: 1–4 | -1 (letzter), from, to, noPrint, skip:{datum:true}, updatedAt }
+// plan.recurring[id] = { title, weekday 0–6, every: 'week'|'2weeks'|'month', nth: 1–4 | -1 (letzter), from, to, start, end, noPrint, skip:{datum:true},
+//   moved:{datum laut Regel: {date, start?, end?}}, updatedAt }
 
 export const NTH = { 1: '1.', 2: '2.', 3: '3.', 4: '4.', '-1': 'letzten' };
 
-export function recurringMatches(r, date) {
-  if (!alive(r)) return false;
+// Trifft die Regel auf dieses Datum? (ohne Ausnahmen und Verschiebungen)
+function ruleHits(r, date) {
   if (weekday(date) !== Number(r.weekday)) return false;
   if (r.from && date < r.from) return false;
   if (r.to && date > r.to) return false;
-  if (r.skip && r.skip[date]) return false;
   const { y, m, d } = parseIso(date);
   if (r.every === '2weeks') {
     const anchor = r.from || '2026-01-05';
@@ -446,12 +446,50 @@ export function recurringMatches(r, date) {
   return true;
 }
 
-export function recurringOn(plan, date) {
-  return Object.entries(plan.recurring || {})
-    .filter(([, r]) => recurringMatches(r, date))
-    .map(([id, r]) => ({ id, ...r }))
-    .sort((a, b) => a.title.localeCompare(b.title));
+// Termine, die mit diesem Tag zu tun haben: hier stattfindend, von hier wegverschoben oder hier ausgenommen.
+// orig = Datum laut Regel, date/start/end = wann der Termin tatsächlich ist
+export function occurrencesFor(plan, date) {
+  const out = [];
+  for (const [id, r] of Object.entries(plan.recurring || {})) {
+    if (!alive(r)) continue;
+    const moved = r.moved || {};
+    const origs = new Set(Object.keys(moved).filter((o) => moved[o].date === date));
+    origs.add(date);
+    for (const o of origs) {
+      if (!ruleHits(r, o)) continue;
+      const mv = moved[o] || {};
+      out.push({ ...r, id, orig: o, date: mv.date || o, start: mv.start ?? r.start ?? '', end: mv.end ?? r.end ?? '', skipped: !!(r.skip && r.skip[o]) });
+    }
+  }
+  return out.sort((a, b) => a.title.localeCompare(b.title));
 }
+
+export function recurringOn(plan, date) {
+  return occurrencesFor(plan, date).filter((x) => x.date === date && !x.skipped);
+}
+
+// Einen einzelnen Termin ändern, die Regel bleibt für alle anderen gleich (mutiert plan)
+export function setOccurrence(plan, id, orig, { on, date, start, end }, t) {
+  const r = plan.recurring[id];
+  const skip = { ...(r.skip || {}) }, moved = { ...(r.moved || {}) };
+  delete moved[orig];
+  if (!on) skip[orig] = true;
+  else {
+    delete skip[orig];
+    const mv = { date: date || orig };
+    if (start !== undefined && start !== (r.start || '')) mv.start = start;
+    if (end !== undefined && end !== (r.end || '')) mv.end = end;
+    if (mv.date !== orig || 'start' in mv || 'end' in mv) moved[orig] = mv;
+  }
+  plan.recurring[id] = { ...r, skip, moved, updatedAt: t };
+}
+
+// Mitarbeiterbesprechung: beim Planer einmalig als normales wiederkehrendes Event angelegt (jeden 1. Dienstag im Monat).
+// updatedAt 1: jede echte Änderung oder Löschung von einem anderen Gerät gewinnt beim Zusammenführen.
+export const MEETING_ID = 'besprechung';
+export const MEETING = { title: 'Mitarbeiterbesprechung', weekday: 1, every: 'month', nth: 1, start: '18:00', end: '19:00', from: '2027-01-01', to: null, noPrint: false, skip: {}, moved: {}, updatedAt: 1 };
+
+export function timeText(start, end) { return start ? (end ? `${start}–${end}` : start) : ''; }
 
 export function recurringText(r) {
   const wd = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'][Number(r.weekday)];
@@ -465,7 +503,7 @@ export function eventsOn(plan, date) {
   const out = [];
   const day = plan.days[date];
   if (alive(day) && day.event) out.push({ title: day.event, recurring: false, noPrint: false });
-  for (const r of recurringOn(plan, date)) out.push({ title: r.title, recurring: true, noPrint: !!r.noPrint, id: r.id });
+  for (const r of recurringOn(plan, date)) out.push({ title: [r.title, timeText(r.start, r.end)].filter(Boolean).join(' '), recurring: true, noPrint: !!r.noPrint, id: r.id });
   return out;
 }
 
